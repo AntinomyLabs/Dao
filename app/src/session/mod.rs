@@ -20,7 +20,7 @@ mod polish;
 mod shared;
 mod take;
 
-pub use message::{Message, Why};
+pub use message::{Cause, Message, Why};
 pub use take::Take;
 
 use std::sync::Arc;
@@ -50,10 +50,13 @@ pub struct Dictations {
 }
 
 enum Action {
-    Toggle,
+    /// With when it was asked for.
+    Toggle(Instant),
     Finish,
     Cancel,
     TakeBack,
+    /// The app quits: hand over the recording under way, if there is one.
+    HandOver(Sender<Take>),
 }
 
 /// A dictation that is recording.
@@ -78,7 +81,7 @@ impl Dictations {
     /// The hotkey, the tray and the Home page's button: finish when recording, else start, even
     /// while earlier dictations are still being turned into text.
     pub fn toggle(&self) {
-        let _ = self.actions.send(Action::Toggle);
+        let _ = self.actions.send(Action::Toggle(Instant::now()));
     }
 
     pub fn finish(&self) {
@@ -100,15 +103,28 @@ impl Dictations {
     pub fn retry(&self, take: Take) {
         let take = Arc::new(take);
         let job = self.shared.update(|line| {
-            line.take_back(); // the capsule may still be saying that this one failed
+            // the capsule may still be saying that this one failed
+            line.stop_offering(|other| other.id == take.id);
             line.join(Arc::clone(&take))
         });
         work_on(&self.app, &self.shared, job, take);
         self.shared.wait_done(job);
     }
 
-    pub fn phase(&self) -> Phase {
-        self.shared.phase()
+    /// What the windows show now, for a page that opens in the middle.
+    pub fn state(&self) -> (Phase, Option<Message>) {
+        self.shared.state()
+    }
+
+    /// The app quits: what was spoken and not typed yet, the recording under way included.
+    pub fn unfinished(&self) -> Vec<Arc<Take>> {
+        let mut takes = self.shared.unfinished();
+        let (sender, receiver) = mpsc::channel();
+        let _ = self.actions.send(Action::HandOver(sender));
+        // the control thread may be busy with the microphone, or waiting for the main thread,
+        // which is the one asking here
+        takes.extend(receiver.recv_timeout(Duration::from_millis(800)).ok().map(Arc::new));
+        takes
     }
 }
 
@@ -116,8 +132,11 @@ fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
     let mut recording: Option<Recording> = None;
     for action in actions {
         match action {
-            Action::Toggle if recording.is_none() => recording = start(app, shared),
-            Action::Toggle | Action::Finish => {
+            Action::Toggle(_) if recording.is_none() => recording = start(app, shared),
+            // Tapped again while the microphone was still opening, which some take a while for:
+            // the user is waiting for it to start, not done.
+            Action::Toggle(at) if recording.as_ref().is_some_and(|recording| at < recording.started) => {}
+            Action::Toggle(_) | Action::Finish => {
                 if let Some(recording) = recording.take() {
                     finish(app, shared, recording);
                 }
@@ -131,6 +150,11 @@ fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
                     }
                 }),
             },
+            Action::HandOver(to) => {
+                if let Some(Recording { recorder, capture, .. }) = recording.take() {
+                    let _ = to.send(Take::new(recorder.finish(), capture));
+                }
+            }
             Action::TakeBack => {
                 let jobs = shared.update(|line| {
                     let takes = line.take_back();
@@ -157,19 +181,31 @@ fn start(app: &AppHandle, shared: &Arc<Shared>) -> Option<Recording> {
                 return None;
             }
         };
+    let started = Instant::now();
     shared.update(|line| line.start_recording());
     // a correction being watched for would now see this dictation's text too
     crate::learning::stop();
-    let capture = Capture::begin(&settings, &app.state::<AppState>().dictionary().texts());
-    Some(Recording { started: Instant::now(), recorder, capture })
+    let state = app.state::<AppState>();
+    let capture = Capture::begin(&settings, &state.dictionary().texts());
+    if settings.save_history {
+        state.slow_apps().keep(platform::focus::slow_apps());
+    }
+    Some(Recording { started, recorder, capture })
 }
 
 fn finish(app: &AppHandle, shared: &Arc<Shared>, recording: Recording) {
-    let audio = recording.recorder.finish();
-    if audio.seconds() < MIN_SECONDS {
-        return shared.update(|line| line.stop_recording());
+    let spoken_for = recording.started.elapsed();
+    let recorded = recording.recorder.finish();
+    if recorded.audio.seconds() < MIN_SECONDS {
+        return shared.update(|line| {
+            line.stop_recording();
+            // no accidental tap: the microphone was open and nothing came out of it
+            if spoken_for > WORTH_KEEPING {
+                line.say(Message::plain(Step::Silent), Vec::new());
+            }
+        });
     }
-    let take = Arc::new(Take::new(audio, recording.capture));
+    let take = Arc::new(Take::new(recorded, recording.capture));
     let job = shared.update(|line| {
         line.stop_recording();
         line.join(Arc::clone(&take))

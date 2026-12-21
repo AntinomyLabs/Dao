@@ -90,14 +90,14 @@ fn only_latin_script_terms_are_used() {
 }
 
 #[test]
-fn the_spell_checker_is_asked_only_about_words_with_a_close_term() {
+fn the_spell_checker_is_asked_only_about_words_with_a_close_term_and_that_term() {
     let asked = std::cell::RefCell::new(Vec::new());
     let result = correct("please restart the redisk server now", &[], &["Redis"], |word| {
         asked.borrow_mut().push(word.to_owned());
         false
     });
     assert_eq!(result.text, "please restart the Redis server now");
-    assert_eq!(asked.into_inner(), ["redisk"]);
+    assert_eq!(asked.into_inner(), ["redisk", "redis"]);
 }
 
 #[test]
@@ -107,4 +107,52 @@ fn heard_forms_are_replaced_exactly_and_only_as_whole_words() {
     assert_eq!(replaced("用 Polerceco 和 red is，配森脚本"), "用 PostgreSQL 和 Redis，Python脚本");
     assert_eq!(replaced("polercecos and bred is"), "polercecos and bred is", "inside longer words");
     assert_eq!(dictation::vocabulary::replace_heard("polerceco", &[]).corrections, 0);
+}
+
+/// Ordinary words of the cases below; every product name is unknown to a spell checker.
+const ORDINARY: &[&str] = &[
+    "cloud", "google", "console", "next", "demo", "error", "new", "it", "what", "to", "do", "follow", "up", "code",
+    "review", "branch", "works", "think", "set", "i", "start", "button", "this",
+];
+
+#[test]
+fn a_name_said_right_is_not_changed_into_another_on_screen() {
+    let cases: &[(&[&str], &str)] = &[
+        (&["Qwen3.8"], "Qwen3.8 的价格，Qwen3.5 的价格"),
+        (&["GPT5"], "GPT4 的价格"),
+        (&["DeepSeek-V4"], "DeepSeek 的价格"),
+        (&["Google", "Cloud", "Console"], "我在用 Claude 写"),
+        (&["OpenAPI"], "OpenAI 的接口"),
+        (&["Vitest", "Next", "Demo", "Groq"], "Vite 和 Nuxt，Deno 和 Grok"),
+        (&["Vite"], "用 Vitest 跑测试"),
+        (&["Nuxt.js"], "用 Nuxt.js 写的"),
+        // a name in lowercase or capitals somewhere on screen says nothing about how it is written
+        (&["claude", "openrouter", "Github"], "Claude 和 OpenRouter，还有 GitHub"),
+        (&["claude-code", "claude.ai"], "Claude Code 和 Claude AI"),
+        (&["ERROR", "NEW", "IT", "TODO"], "this error in the new branch, I think it works, what to do next"),
+        (&["follow-up", "code-review", "openai-sdk"], "follow up 一下 code review，看看 OpenAI的SDK"),
+        (&["setUp"], "how to set up this"),
+        (&["HTTP", "CS"], "用 HTTPS 访问，改 CSS，还有 https 和 css"),
+    ];
+    for (screen, text) in cases {
+        assert_eq!(correct(text, &[], screen, knows(ORDINARY)).text, *text, "with {screen:?} on screen");
+    }
+}
+
+#[test]
+fn a_dictionary_term_is_not_put_where_only_its_beginning_was_said() {
+    let dictionary = &["Tauri 2", "Vercel AI", "ElegantWhisper"];
+    let same = |text: &str| assert_eq!(correct(text, dictionary, &[], |_| false).text, text);
+    same("Tauri 2 的插件，Tauri 的窗口");
+    same("Vercel 的部署");
+    // but a long name nearly right is that name, however it is cased
+    assert_eq!(correct("打开 ElegantVisper", dictionary, &[], |_| false).text, "打开 ElegantWhisper");
+}
+
+#[test]
+fn misheard_names_on_screen_are_still_fixed() {
+    let screen = &["PostgreSQL", "Qdrant", "TypeScript", "OpenRouter"];
+    let fixed = |text: &str| correct(text, &[], screen, knows(&["type", "script"])).text;
+    assert_eq!(fixed("用 postgrasql 和 qdrent 存"), "用 PostgreSQL 和 Qdrant 存");
+    assert_eq!(fixed("写 type script，走 openrouter"), "写 TypeScript，走 OpenRouter");
 }

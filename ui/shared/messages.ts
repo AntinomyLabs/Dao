@@ -21,29 +21,38 @@ const en = {
     cleanup: 'Cleanup skipped, typed as spoken',
     noSpeech: 'No speech heard',
     copied: 'No text field, copied instead',
+    maybeTyped: 'No text field? It’s copied as well',
     notTyped: 'Couldn’t type the text',
     cancelled: 'Cancelled',
     microphone: 'Couldn’t start listening',
     silent: 'The microphone gave no sound',
+    interrupted: 'The microphone dropped out',
   } satisfies Record<Step, string>,
   /** Instead of the above when it is kept in History. */
   saved: { recognition: 'Not recognized, recording kept', notTyped: 'Couldn’t type it; it’s in History' },
   cause: {
     noKey: 'No API key',
-    keyRejected: 'API key rejected',
+    keyRejected: 'Key rejected',
     openrouterKey: "That's an OpenRouter key",
     noCredits: 'Out of credits',
-    spendingLimit: "The key's spending limit is reached",
-    modelNotAllowed: "The key can't use this model",
-    mayTrain: 'This model is only served by providers that may train on it',
-    noModel: 'Model not found',
-    notice: 'Read the note on online services first',
+    spendingLimit: 'Limit reached',
+    modelNotAllowed: 'Not for this key',
+    mayTrain: 'It may train on you',
+    noModel: 'No such model',
+    notice: 'Read the note first',
     timeout: 'It took too long',
     network: 'No connection',
+    badAnswer: 'Bad answer. Wi-Fi sign-in?',
+    notUsed: 'The model’s answer didn’t fit',
+    tooLong: 'Too long to send',
+    keychain: 'The keychain is locked',
     noMicrophone: 'No microphone',
+    notDownloaded: 'No model yet',
     microphoneNotAllowed: 'Not allowed',
+    quit: 'Dao quit first',
   } satisfies Record<Cause, string>,
   checkMicrophone: 'Is it muted?',
+  checkText: 'Some words may be missing',
   /** The tabs of Settings, as they are named there. */
   place: {
     recognition: 'Settings › Recognition',
@@ -66,10 +75,12 @@ const zh: typeof en = {
     cleanup: '整理没成功，已按原话输入',
     noSpeech: '没听到说话',
     copied: '没找到输入框，已复制到剪贴板',
+    maybeTyped: '好像没有输入框，文字也复制好了',
     notTyped: '文字没能输入',
     cancelled: '已取消',
     microphone: '没能开始录音',
     silent: '麦克风没有声音',
+    interrupted: '麦克风中途断开过',
   },
   saved: { recognition: '识别没成功，录音已保留', notTyped: '文字没能输入，在历史里' },
   cause: {
@@ -79,15 +90,22 @@ const zh: typeof en = {
     noCredits: '账户余额不足',
     spendingLimit: '密钥到了消费上限',
     modelNotAllowed: '这个密钥不能用这个模型',
-    mayTrain: '这个模型只有可能拿数据训练的服务商',
+    mayTrain: '用这个模型可能会被拿去训练',
     noModel: '找不到这个模型',
     notice: '还没看联网须知',
     timeout: '等太久了',
     network: '网络连不上',
+    badAnswer: '回答读不懂，网络可能要先登录',
+    notUsed: '模型的回答不合适，没有采用',
+    tooLong: '录音太长，这个服务收不下',
+    keychain: '钥匙串没给出密钥',
     noMicrophone: '找不到麦克风',
+    notDownloaded: '模型还没下载',
     microphoneNotAllowed: '还没允许使用麦克风',
+    quit: '道先退出了',
   },
   checkMicrophone: '是不是静音了',
+  checkText: '可能漏了几个字，请看一眼',
   place: { recognition: '设置 › 识别', cleanup: '设置 › 整理', microphone: '设置 › 通用', permission: '设置 › 权限' },
 };
 
@@ -96,7 +114,7 @@ export type MessageStrings = typeof en;
 export const messageStrings = (lang: UiLang): MessageStrings => (lang === 'zh' ? zh : en);
 
 /** Causes that pass on their own: there is nothing to change in Settings. */
-const PASSING = new Set<Why['cause']>(['timeout', 'network', 'other', 'none']);
+const PASSING = new Set<Why['cause']>(['timeout', 'network', 'badAnswer', 'notUsed', 'keychain', 'other', 'none']);
 
 /** Where in Settings to put it right ('' when there is no such place). */
 function place({ step, cause }: CapsuleMessage, t: MessageStrings): string {
@@ -110,10 +128,14 @@ function place({ step, cause }: CapsuleMessage, t: MessageStrings): string {
 export const reason = ({ cause, detail }: Why, t: MessageStrings): string =>
   cause === 'none' ? '' : cause === 'other' ? detail : t.cause[cause];
 
-/** The message's two lines: what happened, then why and where to fix it ('' when the first says it all). */
+/**
+ * The message's two lines: what happened, then where to fix it and why ('' when the first says it
+ * all). The place comes first, so that a long reason is what gets cut.
+ */
 export function messageLines(message: CapsuleMessage, t: MessageStrings): [string, string] {
   const { step, saved } = message;
   const what = saved && (step === 'recognition' || step === 'notTyped') ? t.saved[step] : t.step[step];
-  const why = step === 'silent' && message.cause === 'none' ? t.checkMicrophone : reason(message, t);
-  return [what, [why, place(message, t)].filter(Boolean).join(' · ')];
+  const plain = message.cause === 'none';
+  const why = plain && step === 'silent' ? t.checkMicrophone : plain && step === 'interrupted' ? t.checkText : reason(message, t);
+  return [what, [place(message, t), why].filter(Boolean).join(' · ')];
 }

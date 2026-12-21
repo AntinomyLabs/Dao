@@ -1,8 +1,9 @@
-import { Check, Download } from 'lucide-react';
+import { Check, Download, X } from 'lucide-react';
 import type { CSSProperties } from 'react';
-import { deleteModel, downloadModel, type LocalModel } from '../../../shared/api';
+import { cancelDownload, deleteModel, downloadModel, type LocalModel } from '../../../shared/api';
 import { Button } from '../../components/Button';
 import { ConfirmButton } from '../../components/ConfirmButton';
+import { IconButton } from '../../components/IconButton';
 import { useT } from '../../i18n';
 import { size } from '../../lib/format';
 import { downloads, forget, markStarted } from '../../state/downloads';
@@ -18,12 +19,14 @@ interface Props {
 
 export function ModelRow({ model, chosen, onDeleted }: Props) {
   const t = useT();
+  // the models describe themselves in English; Chinese has its own words for them
+  const words = t.recognition.modelWords[model.id];
   const progress = useStore(downloads, (all) => all[model.id]);
   const downloading = progress !== undefined && !progress.done && !progress.error;
   const share = progress?.total ? progress.received / progress.total : 0;
   const percent = Math.round(share * 100);
-  // done before the list is read again
-  const installed = model.installed || progress?.done === true;
+  // done before the list is read again; a failed download is over as well, with an error
+  const installed = model.installed || (progress?.done === true && !progress.error);
 
   const download = () => {
     markStarted(model.id);
@@ -53,9 +56,9 @@ export function ModelRow({ model, chosen, onDeleted }: Props) {
           )}
         </h3>
         <p>
-          {model.languages} · <span className="num">{size(model.sizeMb)}</span>
+          {words?.languages ?? model.languages} · <span className="num">{size(model.sizeMb)}</span>
         </p>
-        <p className="model-note">{model.note}</p>
+        <p className="model-note">{words?.note ?? model.note}</p>
       </div>
       <div className="row-control">
         {downloading ? (
@@ -64,6 +67,7 @@ export function ModelRow({ model, chosen, onDeleted }: Props) {
               <i />
             </span>
             <span className="num">{percent}%</span>
+            <IconButton icon={X} label={t.common.cancel} onClick={() => cancelDownload(model.id).catch(notifyError)} />
           </div>
         ) : installed ? (
           <>

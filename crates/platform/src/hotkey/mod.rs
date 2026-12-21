@@ -24,9 +24,7 @@ use handy_keys::KeyboardListener;
 
 use crate::PlatformError;
 use crate::permissions::PermissionKind;
-#[cfg(target_os = "windows")]
-use tap::KeyInput;
-use tap::{Debounce, TapDetector};
+use tap::{Debounce, KeyInput, TapDetector};
 
 pub use hotkey::{Hotkey, Unusable};
 
@@ -126,7 +124,11 @@ fn run(keys: &KeyboardListener, hotkey: Hotkey, stop: &AtomicBool, on_event: imp
                 if let KeyInput::Hotkey { down: true, .. } = input {
                     windows::on_hotkey_down(trigger);
                 }
-                detector.handle(input)
+                // The text of an earlier dictation may go in just as the user taps for the next.
+                if matches!(input, KeyInput::OtherKey | KeyInput::OtherModifier) && crate::insert::is_pasting() {
+                    continue;
+                }
+                detector.handle(input, Instant::now())
             }
         };
         match heard {
@@ -138,16 +140,21 @@ fn run(keys: &KeyboardListener, hotkey: Hotkey, stop: &AtomicBool, on_event: imp
 }
 
 /// Waits for the user to press the hotkey they want (see `record.rs`), up to `timeout`.
-/// `Ok(None)` when they pressed Escape or nothing. Whatever listens for the current hotkey
+/// `Ok(None)` when they pressed Escape or nothing, or `go_on` said to stop. Whatever listens for the current hotkey
 /// should be stopped first, or pressing it would also start a dictation.
-pub fn record(timeout: Duration) -> Result<Option<Hotkey>, PlatformError> {
+pub fn record(timeout: Duration, go_on: impl Fn() -> bool) -> Result<Option<Hotkey>, PlatformError> {
     let keys = KeyboardListener::new().map_err(start_error)?;
     let deadline = Instant::now() + timeout;
     let mut recording = record::Recording::default();
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+    while let Some(left) = deadline.checked_duration_since(Instant::now())
+        && go_on()
+    {
         match keys.recv_timeout(left.min(POLL)) {
             Ok(event) => {
                 if let Some(done) = recording.feed(&event) {
+                    if event.is_key_down {
+                        wait_for_release(&keys, event.key);
+                    }
                     return Ok(done);
                 }
             }
@@ -158,6 +165,18 @@ pub fn record(timeout: Duration) -> Result<Option<Hotkey>, PlatformError> {
         }
     }
     Ok(None)
+}
+
+/// The next listener would take a key that is still held, and repeating, for a new press of it.
+fn wait_for_release(keys: &KeyboardListener, key: Option<handy_keys::Key>) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+        match keys.recv_timeout(left.min(POLL)) {
+            Ok(event) if event.key == key && !event.is_key_down => return,
+            Ok(_) | Err(handy_keys::Error::Timeout) => {}
+            Err(_) => return,
+        }
+    }
 }
 
 fn start_error(error: handy_keys::Error) -> PlatformError {

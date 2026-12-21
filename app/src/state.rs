@@ -7,9 +7,9 @@ use std::sync::{Mutex, MutexGuard};
 use crate::catalogs::Catalogs;
 use crate::models::Downloads;
 use crate::recognizers::Recognizers;
-use crate::session::Dictations;
+use crate::session::{Cause, Dictations, Why};
 use crate::settings::{Settings, SettingsFile};
-use crate::stores::{Dictionary, History, Suggestions};
+use crate::stores::{Dictionary, History, HistoryItem, SlowApps, Suggestions};
 
 pub struct Dirs {
     /// Settings, history, dictionary and style edits.
@@ -30,6 +30,7 @@ pub struct AppState {
     history: Mutex<History>,
     dictionary: Mutex<Dictionary>,
     suggestions: Mutex<Suggestions>,
+    slow_apps: Mutex<SlowApps>,
     hotkey: Mutex<Option<platform::hotkey::Listener>>,
 }
 
@@ -40,6 +41,7 @@ impl AppState {
             history: Mutex::new(History::load(&dirs.config)),
             dictionary: Mutex::new(Dictionary::load(&dirs.config)),
             suggestions: Mutex::new(Suggestions::load(&dirs.config)),
+            slow_apps: Mutex::new(SlowApps::load(&dirs.cache)),
             hotkey: Mutex::new(None),
             recognizers: Recognizers::default(),
             downloads: Downloads::default(),
@@ -52,6 +54,17 @@ impl AppState {
     /// A copy of the settings: cheap, and no lock is held while a dictation runs.
     pub fn settings(&self) -> Settings {
         lock(&self.settings).get().clone()
+    }
+
+    /// Called as the app quits.
+    pub fn keep_unfinished(&self) {
+        if !self.settings().save_history {
+            return;
+        }
+        for take in self.dictations.unfinished() {
+            let why = Why { cause: Cause::Quit, detail: String::new() };
+            self.history().add_failed(HistoryItem::of(&take, Some(why)), &take.audio);
+        }
     }
 
     /// The user may have changed this in the system's own settings since.
@@ -78,6 +91,14 @@ impl AppState {
 
     pub fn suggestions(&self) -> MutexGuard<'_, Suggestions> {
         lock(&self.suggestions)
+    }
+
+    pub fn slow_apps(&self) -> MutexGuard<'_, SlowApps> {
+        lock(&self.slow_apps)
+    }
+
+    pub fn has_hotkey_listener(&self) -> bool {
+        lock(&self.hotkey).is_some()
     }
 
     pub fn set_hotkey_listener(&self, listener: Option<platform::hotkey::Listener>) {

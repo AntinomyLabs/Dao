@@ -1,10 +1,11 @@
 import { Check, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { getKeyStatus, setKey, type CheckResult, type KeyName } from '../../../shared/api';
+import { getKeyStatus, setKey, type CheckResult, type KeyName, type KeyStatus } from '../../../shared/api';
 import { Button } from '../../components/Button';
 import { IconButton } from '../../components/IconButton';
 import { useT } from '../../i18n';
 import { notifyError } from '../../state/notices';
+import { whenSaved } from '../../state/settings';
 import { CheckLine, useCheck } from './useCheck';
 
 interface Props {
@@ -22,18 +23,19 @@ interface Props {
 /** An API key: paste, save to the system keychain, check. The saved key never comes back to the window. */
 export function KeyForm({ name, check, note, optional, onSaved }: Props) {
   const t = useT();
-  const [saved, setSaved] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<KeyStatus | null>(null);
+  const saved = status !== null && status !== 'none';
   const [draft, setDraft] = useState('');
   const checker = useCheck(check);
 
-  useEffect(() => {
-    getKeyStatus().then((status) => setSaved(status[name]), notifyError);
-  }, [name]);
+  // which key is used depends on the service chosen, so a change of that has to be saved first
+  const readStatus = () => whenSaved().then(getKeyStatus).then((all) => setStatus(all[name]), notifyError);
+  useEffect(() => void readStatus(), [name]);
 
   const store = async (value: string) => {
     try {
       await setKey(name, value);
-      setSaved(value !== '');
+      await readStatus();
       setDraft('');
       checker.clear();
       onSaved?.();
@@ -54,7 +56,7 @@ export function KeyForm({ name, check, note, optional, onSaved }: Props) {
           {t.keys.title}
           {optional && <span className="key-optional"> · {t.keys.optional}</span>}
         </label>
-        {saved !== null && (
+        {status !== null && (
           <span className={saved ? 'pill ok' : 'pill'}>
             {saved && <Check />}
             {saved ? t.keys.saved : t.keys.none}
@@ -77,9 +79,10 @@ export function KeyForm({ name, check, note, optional, onSaved }: Props) {
           label={checker.checking ? t.keys.checking : t.keys.check}
           busy={checker.checking}
           onClick={checker.run}
-          disabled={!saved && !optional}
+          // Check asks about the saved key, not the one being typed
+          disabled={(!saved && !optional) || draft.trim() !== ''}
         />
-        {saved && <IconButton icon={Trash2} danger label={t.common.delete} onClick={() => store('')} />}
+        {status === 'own' && <IconButton icon={Trash2} danger label={t.common.delete} onClick={() => store('')} />}
       </div>
       {note && <p className="key-note">{note}</p>}
       {checker.result && <CheckLine result={checker.result} />}

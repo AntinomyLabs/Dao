@@ -36,7 +36,7 @@ fn main() {
     println!("around cursor: {:?}", around.map(|(before, after)| (before.chars().count(), after.chars().count())));
 
     let started = Instant::now();
-    let window = focus::read_window(&target);
+    let window = focus::read_window(&target, &|| started.elapsed() < Duration::from_secs(10));
     let chars: usize = window.texts.iter().map(|text| text.chars().count()).sum();
     println!(
         "window: title={} texts={} chars={} visited={} stopped_early={} in {:?}",

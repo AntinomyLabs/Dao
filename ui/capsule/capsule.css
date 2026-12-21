@@ -1,7 +1,7 @@
-/* The capsule: a thin pill on the block colour in a see-through 320×56 window, near the bottom
+/* The capsule: a thin pill on the block colour in a see-through 380×56 window, near the bottom
    of the screen. data-phase on .pill picks what shows: recording, transcribing, polishing,
    inserting, message or idle. The pill pops in, changes width with the phase, and glows with
-   the voice (--level, set each frame while recording). Hidden parts use display: none, so
+   the voice (.glow). Hidden parts use display: none, so
    their animations stop with them. */
 
 :root { color-scheme: normal; } /* a dark scheme would paint the window's ground */
@@ -21,7 +21,6 @@ body {
 }
 
 .pill {
-  --level: 0;
   --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
   display: flex;
   align-items: center;
@@ -29,12 +28,11 @@ body {
   width: 172px;
   height: 33px;
   padding: 0 4px;
-  border: 1px solid rgba(235, 236, 236, calc(0.16 + var(--level) * 0.34));
+  position: relative;
+  border: 1px solid rgba(235, 236, 236, 0.16);
   border-radius: 16.5px;
   background: var(--block);
-  box-shadow:
-    0 5px 10px -5px rgba(0, 0, 0, 0.7),
-    0 0 calc(var(--level) * 10px) rgba(235, 236, 236, calc(var(--level) * 0.25));
+  box-shadow: 0 5px 10px -5px rgba(0, 0, 0, 0.7);
   transition: width 0.34s var(--spring), height 0.34s var(--spring);
 }
 .pill[data-phase="idle"] { visibility: hidden; }
@@ -42,6 +40,18 @@ body {
 @keyframes pop {
   from { transform: scale(0.35, 0.6); opacity: 0; }
   60% { opacity: 1; }
+}
+
+/* How it looks at the loudest, laid over the pill; only its opacity follows the voice. A shadow
+   that changes itself is painted anew each time, and the page grows with it. */
+.glow {
+  position: absolute;
+  inset: -1px;
+  border: 1px solid rgba(235, 236, 236, 0.4);
+  border-radius: inherit;
+  box-shadow: 0 0 9px rgba(235, 236, 236, 0.25);
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* ---------- ✕ and ✓ ---------- */
@@ -132,7 +142,7 @@ body {
 [data-phase="polishing"] .phase,
 [data-phase="inserting"] .phase { display: flex; }
 /* message: the text alone, the pill opened up to two lines */
-[data-phase="message"] { width: 304px; height: 46px; border-radius: 23px; }
+[data-phase="message"] { width: 364px; height: 46px; border-radius: 23px; }
 [data-phase="message"][data-brief] { width: 164px; height: 36px; border-radius: 18px; }
 [data-phase="message"] .key { display: none; }
 [data-phase="message"] .message { display: flex; }

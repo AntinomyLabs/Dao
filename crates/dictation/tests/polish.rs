@@ -54,7 +54,7 @@ fn rejects_unexpected_english_translation_of_chinese_transcript() {
 #[test]
 fn rejects_truncated_choice() {
     let original = "这是一个比较长的原始转写，不能因为模型截断就丢掉后半段。";
-    let corrected = normalize_model_output("这是被截断的前半段");
+    let corrected = normalize_model_output("这是被截断的前半段", "");
     assert_eq!(polish(original, &corrected, Some("length")), Some(Rejection::FinishLength));
     // A reasoning model that spent its budget thinking returns no text and "length".
     assert_eq!(polish("我想用配森解析杰森", "", Some("length")), Some(Rejection::FinishLength));
@@ -63,7 +63,7 @@ fn rejects_truncated_choice() {
 
 #[test]
 fn accepts_wrapped_model_correction() {
-    let corrected = normalize_model_output("Corrected text: “我在写 Python 和 JSON”");
+    let corrected = normalize_model_output("Corrected text: “我在写 Python 和 JSON”", "");
     assert_eq!(corrected, "我在写 Python 和 JSON");
     assert_eq!(polish("我在写配森和杰森", &corrected, Some("stop")), None);
 }

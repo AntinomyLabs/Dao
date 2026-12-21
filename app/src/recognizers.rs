@@ -8,7 +8,7 @@ use cloud::transcription::{OpenAiTranscriber, OpenRouterTranscriber};
 use speech::local::{self, LocalRecognizer};
 use speech::{RecognitionError, Recognizer};
 
-use crate::keys::{self, KeyName};
+use crate::keys::KeyName;
 use crate::settings::{RecognitionProvider, Settings};
 
 #[derive(Default)]
@@ -36,11 +36,11 @@ impl Recognizers {
             RecognitionProvider::Local => self.local(&settings.local_model, models_dir)?,
             RecognitionProvider::Apple => Arc::new(speech::apple::AppleRecognizer),
             RecognitionProvider::Openai => Arc::new(OpenAiTranscriber {
-                api_key: keys::get(KeyName::Openai),
+                api_key: settings.key(KeyName::Openai).map_err(RecognitionError::Transient)?,
                 model: settings.open_ai_model.clone(),
             }),
             RecognitionProvider::Openrouter => Arc::new(OpenRouterTranscriber {
-                api_key: settings.openrouter_key(),
+                api_key: settings.openrouter_key().map_err(RecognitionError::Transient)?,
                 model: settings.open_router_model.clone(),
             }),
         })
@@ -76,8 +76,17 @@ impl Recognizers {
         }
     }
 
-    /// Unloads the on-device model, e.g. before its file is deleted.
-    pub fn forget_local(&self) {
-        *self.local.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    /// Unloads the on-device model when something else recognizes now: it takes hundreds of
+    /// megabytes. A dictation that is using it keeps it until it is done.
+    pub fn forget_unused(&self, settings: &Settings) {
+        if settings.recognition != RecognitionProvider::Local {
+            *self.local.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        }
+    }
+
+    /// Unloads the on-device model `id` before its file is deleted, if that is the one loaded.
+    pub fn forget_local(&self, id: &str) {
+        let mut loaded = self.local.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        loaded.take_if(|loaded| loaded.model_id == id);
     }
 }

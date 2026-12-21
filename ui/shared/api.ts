@@ -89,13 +89,18 @@ export const updateSettings = (patch: Partial<Settings>) => invoke<Settings>('up
 // ---------- API keys (kept in the system keychain, never sent to the UI) ----------
 
 export type KeyName = 'openai' | 'openrouter' | 'llm';
-export const getKeyStatus = () => invoke<Record<KeyName, boolean>>('get_key_status');
+/** 'own': saved here. 'shared': none here, but the other OpenRouter key is used. */
+export type KeyStatus = 'own' | 'shared' | 'none';
+export const getKeyStatus = () => invoke<Record<KeyName, KeyStatus>>('get_key_status');
 /** An empty value deletes the key. */
 export const setKey = (name: KeyName, value: string) => invoke<void>('set_key', { name, value });
 
 export interface CheckResult {
   ok: boolean;
+  /** What came back, e.g. a cleaned-up sentence; '' when there is only "it works" to say. */
   message: string;
+  /** Why it does not work. */
+  why: Why | null;
 }
 /** Sends one short test sentence to the language model in the settings. */
 export const checkLanguageModel = () => invoke<CheckResult>('check_language_model');
@@ -188,6 +193,7 @@ export const listModels = () => invoke<LocalModel[]>('list_models');
 /** Starts a download; progress arrives as 'model-download' events. */
 export const downloadModel = (id: string) => invoke<void>('download_model', { id });
 export const deleteModel = (id: string) => invoke<void>('delete_model', { id });
+export const cancelDownload = (id: string) => invoke<void>('cancel_download', { id });
 
 // ---------- devices and app ----------
 
@@ -198,6 +204,8 @@ export interface AppInfo {
   platform: 'macos' | 'windows' | 'linux';
   /** The system's own recognizer is there (macOS 26 and later): offer 'apple'. */
   appleSpeech: boolean;
+  /** Files that could not be read at launch and were set aside, e.g. "history.json.damaged". */
+  damaged: string[];
 }
 export const getAppInfo = () => invoke<AppInfo>('get_app_info');
 
@@ -205,9 +213,12 @@ export const getAppInfo = () => invoke<AppInfo>('get_app_info');
  * Listens for the next key or keys the user presses, for up to 10 seconds, and returns the
  * hotkey without saving it; null when they pressed Escape or nothing. The current hotkey is off
  * meanwhile. Rejects with the reason a combination cannot be used: 'needsModifier' (a plain key
- * would take over typing; F-keys are fine), 'escape', 'mouseButton', 'modifiersOnly'.
+ * would take over typing; F-keys are fine), 'escape', 'mouseButton', 'modifiersOnly',
+ * 'everyday' (copy, paste, switching apps), or 'permission' when keys cannot be heard yet.
  */
 export const recordHotkey = () => invoke<Hotkey | null>('record_hotkey');
+/** The user went elsewhere: recordHotkey() then answers null. */
+export const stopRecordingHotkey = () => invoke<void>('stop_recording_hotkey');
 
 /** The built-in cleanup prompt, to show and to go back to. */
 export const getDefaultPrompt = () => invoke<string>('get_default_prompt');
@@ -266,8 +277,8 @@ export interface CatalogModel {
 /**
  * A service's model list. Read from the service when the kept copy is over six hours old or
  * `refresh` is asked, kept otherwise. When the service could not be asked, `error` says why
- * and the models are the last list read (or none). `error` is 'noKey' when the service shows its
- * list only with a key and none is saved; otherwise an English reason such as 'network error'.
+ * and the models are the last list read (or none). Its cause is 'noKey' when the service shows its
+ * list only with a key and none is saved.
  */
 export interface ModelList {
   /** Ids to suggest, best first: the newest model of each family Dao suggests. */
@@ -276,7 +287,7 @@ export interface ModelList {
   models: CatalogModel[];
   /** When it was read, seconds since 1970; null when there is no list. */
   fetchedAt: number | null;
-  error: string | null;
+  error: Why | null;
 }
 
 /**
@@ -290,6 +301,8 @@ export const listOnlineModels = (listFor: 'languageModel' | 'recognition', refre
 
 // ---------- dictation (the capsule's buttons and the Home page) ----------
 
+/** What a page that has just started to listen for 'dictation-state' may have missed. */
+export const getDictationState = () => invoke<DictationState>('get_dictation_state');
 export const toggleDictation = () => invoke<void>('toggle_dictation');
 export const finishDictation = () => invoke<void>('finish_dictation');
 export const cancelDictation = () => invoke<void>('cancel_dictation');
@@ -317,6 +330,9 @@ export interface DictationState {
  * - 'openrouterKey': an OpenRouter key saved for another service.
  * - 'mayTrain': only providers that may train on it serve the model.
  * - 'notice': the note on online services was not read.
+ * - 'badAnswer': something answered, but not the service (a Wi-Fi sign-in page).
+ * - 'notUsed': the language model's answer was not a cleaned-up version of what was said.
+ * - 'tooLong': the recording is larger than the service takes.
  * - 'other': see detail, the service's or the app's own words, in English.
  * - 'none': the step says it all.
  */
@@ -333,8 +349,14 @@ export interface Why {
     | 'notice'
     | 'timeout'
     | 'network'
+    | 'badAnswer'
+    | 'notUsed'
+    | 'tooLong'
+    | 'keychain'
     | 'noMicrophone'
+    | 'notDownloaded'
     | 'microphoneNotAllowed'
+    | 'quit'
     | 'other'
     | 'none';
   detail: string;
@@ -344,11 +366,13 @@ export interface Why {
  * Which step of a dictation did not go as planned, and why. The capsule words it in the
  * interface language and says where to fix it (messages.ts).
  * - 'recognition': nothing was typed. 'cleanup': typed as recognized. 'noSpeech': no words heard.
- * - 'copied': no field to type into, so the text is on the clipboard. 'notTyped': not even that.
+ * - 'copied': no field to type into, so the text is on the clipboard. 'maybeTyped': sent to
+ *   something that does not look like a field, and copied as well. 'notTyped': neither.
  * - 'cancelled': by the user. 'microphone': it could not be opened. 'silent': it gave no sound.
+ * - 'interrupted': it went away in the middle, so words may be missing.
  */
 export interface CapsuleMessage extends Why {
-  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied' | 'notTyped' | 'cancelled' | 'microphone' | 'silent';
+  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied' | 'maybeTyped' | 'notTyped' | 'cancelled' | 'microphone' | 'silent' | 'interrupted';
   button: 'undo' | 'retry' | null;
   /** The recording (or the text, for 'notTyped') is in History. */
   saved: boolean;
@@ -356,6 +380,8 @@ export interface CapsuleMessage extends Why {
 
 export interface Notice {
   kind: 'error' | 'info';
+  /** What it is about, when the window has its own words for it ('hotkey'). */
+  about?: 'hotkey' | null;
   text: string;
 }
 
@@ -363,8 +389,9 @@ export interface ModelDownload {
   id: string;
   received: number;
   total: number;
+  /** Over, one way or the other: `error` says which. */
   done: boolean;
-  error: string | null;
+  error: Why | null;
 }
 
 interface EventMap {

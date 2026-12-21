@@ -3,7 +3,7 @@
 import type { AppInfo, HistoryItem, LlmService, LocalModel, Permissions, Settings, Suggestion, Term } from './api';
 
 const platform: AppInfo['platform'] = /Mac/.test(navigator.platform) ? 'macos' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
-export const appInfo: AppInfo = { version: '0.1.0', platform, appleSpeech: platform === 'macos' };
+export const appInfo: AppInfo = { version: '0.1.0', platform, appleSpeech: platform === 'macos' , damaged: []};
 
 /**
  * A new user: nothing goes online. `?legacy` gives settings saved before the note on online

@@ -6,7 +6,7 @@ mod openrouter;
 
 use serde_json::Value;
 
-pub use openai::OpenAi;
+pub use openai::{OpenAi, OpenAiItself};
 pub use openrouter::OpenRouter;
 
 use super::{ChatRequest, Completion};

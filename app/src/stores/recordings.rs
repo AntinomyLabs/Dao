@@ -12,16 +12,19 @@ pub struct Recordings {
 }
 
 impl Recordings {
-    /// Deletes files that belong to none of `ids`, left behind by a crash.
-    pub fn open(dir: &Path, ids: &HashSet<&str>) -> Self {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+    pub fn at(dir: &Path) -> Self {
+        Self { dir: dir.to_owned() }
+    }
+
+    /// Deletes the recordings that belong to none of `ids`, left behind by a crash.
+    pub fn keep_only(&self, ids: &HashSet<&str>) {
+        for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let is_wav = path.extension().is_some_and(|extension| extension == "wav");
             if is_wav && !path.file_stem().and_then(|id| id.to_str()).is_some_and(|id| ids.contains(id)) {
                 let _ = fs::remove_file(path);
             }
         }
-        Self { dir: dir.to_owned() }
     }
 
     pub fn save(&self, id: &str, audio: &Audio) -> bool {

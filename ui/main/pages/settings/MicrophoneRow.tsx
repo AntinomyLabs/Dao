@@ -14,7 +14,11 @@ export function MicrophoneRow() {
   const [devices, setDevices] = useState<string[]>([]);
 
   useEffect(() => {
-    listInputDevices().then(setDevices, notifyError);
+    const read = () => void listInputDevices().then(setDevices, notifyError);
+    read();
+    // plugged in, or taken out of its case, while the window was in the background
+    addEventListener('focus', read);
+    return () => removeEventListener('focus', read);
   }, []);
 
   const options = [

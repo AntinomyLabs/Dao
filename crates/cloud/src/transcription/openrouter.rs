@@ -11,7 +11,8 @@ use serde::Serialize;
 use speech::{Audio, RecognitionError, RecognitionRequest, Recognizer};
 
 use super::{
-    CHECK_TIMEOUT, HINT_REFUSALS, NO_KEY, encode, hints, log_upload, require_key, time_limit, too_short, transcript,
+    CHECK_TIMEOUT, HINT_REFUSALS, NO_KEY, check_size, encode, hints, log_upload, require_key, time_limit, too_short,
+    transcript,
 };
 use crate::failure::Failure;
 use crate::http::{self, APP_NAME};
@@ -57,6 +58,9 @@ const NO_TRAINING: Routing = Routing { data_collection: "deny" };
 /// Makers whose models took FLAC when tried (December 2026). Meta's answer HTTP 400 to anything
 /// but WAV, so every other maker gets WAV.
 const TAKE_FLAC: [&str; 3] = ["openai/", "microsoft/", "mistralai/"];
+
+/// Makers whose models OpenRouter sends recordings of any size to.
+const TAKE_LARGE: [&str; 2] = ["openai/", "groq/"];
 
 fn takes_flac(model: &str) -> bool {
     TAKE_FLAC.iter().any(|maker| model.trim().starts_with(maker))
@@ -126,6 +130,9 @@ impl Recognizer for OpenRouterTranscriber {
             return Ok(String::new());
         }
         let recording = encode(audio, takes_flac(&self.model));
+        if !TAKE_LARGE.iter().any(|maker| self.model.trim().starts_with(maker)) {
+            check_size(&recording)?;
+        }
         let data = BASE64.encode(&recording.bytes);
         let hints = hints::select(request.hints);
         let prompt = prompt(request.app_name, &hints);

@@ -8,8 +8,8 @@ use reqwest::blocking::multipart::{Form, Part};
 use speech::{Audio, RecognitionError, RecognitionRequest, Recognizer};
 
 use super::{
-    CHECK_TIMEOUT, Encoded, HINT_REFUSALS, NO_KEY, encode, hints, is_openrouter_key, log_upload, require_key,
-    time_limit, too_short, transcript,
+    CHECK_TIMEOUT, Encoded, HINT_REFUSALS, NO_KEY, check_size, encode, hints, is_openrouter_key, log_upload,
+    require_key, time_limit, too_short, transcript,
 };
 use crate::failure::Failure;
 use crate::http;
@@ -75,6 +75,7 @@ impl Recognizer for OpenAiTranscriber {
             return Ok(String::new());
         }
         let recording = encode(audio, true);
+        check_size(&recording)?;
         let hints = hints::select(request.hints);
         let prompt = request.app_name.map(|app| format!("Voice dictation typed into {app}."));
         log_upload("OpenAI", &self.model, audio, recording.bytes.len(), hints.len());

@@ -50,7 +50,10 @@ public func daoSpeechTranscribe(
     let audio = Array(UnsafeBufferPointer(start: samples, count: count))
     let id = String(cString: locale)
     let words = String(cString: hints).split(separator: "\n").map(String.init)
-    return blocking(text) {
+    // Far more than it takes. The first time in a language, macOS may still be fetching its model,
+    // and the texts of later dictations wait for this one.
+    let limit = 20 + Double(count) / sampleRate
+    return blocking(text, limit: limit) {
         guard #available(macOS 26.0, *) else { throw SetupError(description: "Apple's recognizer needs macOS 26") }
         return try await Engine.transcribe(audio, sampleRate: sampleRate, localeId: id, hints: words)
     }
@@ -61,14 +64,16 @@ public func daoSpeechFree(_ text: UnsafeMutablePointer<CChar>?) {
     free(text)
 }
 
-/// Runs `work` and waits for it. Its text, or the error's, goes to `out`, owned by the caller.
+/// Runs `work` and waits for it, at most `limit` seconds. Its text, or the error's, goes to `out`,
+/// owned by the caller.
 private func blocking(
     _ out: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>,
+    limit: Double? = nil,
     _ work: @escaping @Sendable () async throws -> String
 ) -> Int32 {
     let done = DispatchSemaphore(value: 0)
     let box = ResultBox()
-    Task.detached {
+    let task = Task.detached {
         do {
             box.result = .success(try await work())
         } catch {
@@ -76,7 +81,12 @@ private func blocking(
         }
         done.signal()
     }
-    done.wait()
+    let deadline: DispatchTime = limit.map { .now() + $0 } ?? .distantFuture
+    guard done.wait(timeout: deadline) == .success else {
+        task.cancel()
+        out.pointee = strdup("timed out")
+        return engineFailed
+    }
     switch box.result {
     case .success(let text):
         out.pointee = strdup(text)

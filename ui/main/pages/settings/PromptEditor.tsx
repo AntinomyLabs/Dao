@@ -5,14 +5,18 @@ import { Section } from '../../components/Section';
 import { useT } from '../../i18n';
 import { notifyError } from '../../state/notices';
 import { setSetting, useSetting } from '../../state/settings';
+import { createStore, useStore } from '../../state/store';
+
+/** What is being written, kept while the user looks at another page. Null: nothing changed yet. */
+const unsaved = createStore<string | null>(null);
 
 /** The instructions Dictate gives the language model: the built-in ones, or the user's own. */
 export function PromptEditor() {
   const t = useT();
   const custom = useSetting('dictatePrompt');
   const [builtIn, setBuiltIn] = useState<string | null>(null);
-  // null until the user types: the field shows what is in effect
-  const [draft, setDraft] = useState<string | null>(null);
+  // without a draft the field shows what is in effect
+  const draft = useStore(unsaved);
 
   useEffect(() => {
     getDefaultPrompt().then(setBuiltIn, notifyError);
@@ -24,7 +28,7 @@ export function PromptEditor() {
   const changed = builtIn !== null && toStore(text) !== custom;
 
   const save = (value: string) => {
-    setDraft(null);
+    unsaved.set(null);
     void setSetting('dictatePrompt', value);
   };
 
@@ -37,7 +41,7 @@ export function PromptEditor() {
         spellCheck={false}
         value={text}
         disabled={builtIn === null}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => unsaved.set(e.target.value)}
       />
       <div className="btns prompt-actions">
         {custom && <Button variant="quiet" label={t.prompt.reset} onClick={() => save('')} />}

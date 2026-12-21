@@ -72,6 +72,11 @@ impl FocusTarget {
     pub fn is_own_app(&self) -> bool {
         self.pid == std::process::id()
     }
+
+    /// The app said which of its elements has focus, whatever that is.
+    pub(crate) fn has_element(&self) -> bool {
+        self.handle.element.is_some()
+    }
 }
 
 /// The text of the focused field the spelling pass may learn from.
@@ -139,8 +144,23 @@ pub fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(String,
 /// Text from `target`'s window, read breadth-first within 2,500 elements, 60,000 characters
 /// (4,000 per element), 40 levels and 0.3 s. Password fields, toolbars, menus and tab bars are
 /// skipped.
-pub fn read_window(target: &FocusTarget) -> WindowRead {
-    sys::read_window(target)
+///
+/// An app may still be preparing its window for the first read (Electron on macOS). It is then
+/// read again until it is all there, for as long as `keep_waiting` says so.
+pub fn read_window(target: &FocusTarget, keep_waiting: &dyn Fn() -> bool) -> WindowRead {
+    sys::read_window(target, keep_waiting)
+}
+
+/// Gets ready the windows of `apps`, ids that [`slow_apps`] gave in an earlier run: those of apps
+/// running now, and of each as it comes to the front. Call it once, on the main thread.
+pub fn prepare(apps: Vec<String>) {
+    sys::prepare(apps);
+}
+
+/// The apps dictated into whose windows can be read only some seconds after they are first asked
+/// (Electron on macOS), by app id.
+pub fn slow_apps() -> Vec<String> {
+    sys::slow_apps()
 }
 
 /// `target`'s element accepts typed text now: an enabled, writable text field that is not a

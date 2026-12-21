@@ -97,12 +97,17 @@ impl Element {
         NonNull::new(value.cast_mut()).map(|value| unsafe { CFRetained::from_raw(value) })
     }
 
-    /// Sets a yes/no attribute; says whether the app took it.
-    pub fn set_flag(&self, name: &str, on: bool) -> bool {
+    /// Sets a yes/no attribute; says whether the app took it. `None` when it gave no answer: it
+    /// is busy or still starting, or Accessibility is not allowed yet.
+    pub fn set_flag(&self, name: &str, on: bool) -> Option<bool> {
         let name = CFString::from_str(name);
-        // SAFETY: plain call on a valid element with valid CF references.
-        let error = unsafe { self.0.set_attribute_value(&name, CFBoolean::new(on)) };
-        error == AXError::Success
+        // SAFETY: plain call on a valid element with valid CF references; a CFBoolean is what
+        // Boolean attributes such as AXFocused take.
+        match unsafe { self.0.set_attribute_value(&name, CFBoolean::new(on)) } {
+            AXError::Success => Some(true),
+            AXError::CannotComplete | AXError::APIDisabled | AXError::InvalidUIElement => None,
+            _ => Some(false),
+        }
     }
 
     pub fn string(&self, name: &str) -> Option<String> {
@@ -127,13 +132,6 @@ impl Element {
         // SAFETY: `settable` is a valid place for the Boolean result.
         let error = unsafe { self.0.is_attribute_settable(&name, NonNull::from(&mut settable).cast()) };
         error == AXError::Success && settable != 0
-    }
-
-    pub fn set_bool(&self, name: &str, value: bool) -> bool {
-        let name = CFString::from_str(name);
-        // SAFETY: a CFBoolean is a valid value for Boolean attributes such as AXFocused.
-        let error = unsafe { self.0.set_attribute_value(&name, CFBoolean::new(value)) };
-        error == AXError::Success
     }
 
     /// The text in `range` (UTF-16 offsets), for fields that support `AXStringForRange`.

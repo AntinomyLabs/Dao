@@ -23,8 +23,9 @@ use crate::state::AppState;
 use crate::stores::HistoryItem;
 
 /// A failure this soon is worth another try: the connection broke or the service was busy. A
-/// later one has kept the user waiting long enough to be told instead.
-const SOON: Duration = Duration::from_secs(5);
+/// later one has kept the user waiting long enough to be told instead. A connection that died
+/// without a word (another network, sleep) is noticed within this time, see `cloud::http`.
+const SOON: Duration = Duration::from_secs(9);
 /// Before that second try.
 const PAUSE: Duration = Duration::from_millis(500);
 /// A recording this long in which nothing was heard may still hold something: offer Retry.
@@ -40,6 +41,8 @@ struct Spoken {
 
 pub(super) fn run(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: &Arc<Take>) {
     let _done = LeavesTheLine { shared, job };
+    // Where the user was when they finished speaking; they may go on elsewhere meanwhile.
+    let at_end = focus::focused_target().filter(|target| target.editable && !target.is_own_app());
     let settings = app.state::<AppState>().settings();
     if take.audio.is_silent() {
         shared.end(job, Some(silent()), Vec::new());
@@ -54,7 +57,7 @@ pub(super) fn run(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: &Arc<Ta
                 shared.end(job, Some(message.with(Button::Retry)), vec![Arc::clone(take)]);
             }
         }
-        Ok(spoken) => deliver(app, shared, job, take, &settings, spoken),
+        Ok(spoken) => deliver(app, shared, job, take, at_end.as_ref(), &settings, spoken),
         Err(error) => {
             log::info!("recognition failed: {error}");
             // in its turn, so History keeps the order spoken
@@ -103,6 +106,7 @@ fn into_text(
         language: settings.language,
         hints: &hints,
         app_name: capture.context.app_name.as_deref(),
+        is_wanted: &|| shared.holds(job),
     };
     let recognized = recognize(app, shared, job, take, settings, &request)?;
     let nothing_more = |recognized: String| Spoken { text: recognized.clone(), recognized, warning: None };
@@ -154,22 +158,33 @@ fn recognize(
 }
 
 /// Types the text when its turn comes, and keeps it in History.
-fn deliver(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: &Take, settings: &Settings, spoken: Spoken) {
-    if !shared.begin_typing(job) {
-        return;
-    }
+fn deliver(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    job: u64,
+    take: &Take,
+    at_end: Option<&FocusTarget>,
+    settings: &Settings,
+    spoken: Spoken,
+) {
+    let Some(overlaps) = shared.begin_typing(job) else { return };
     let Spoken { recognized, text, mut warning } = spoken;
+    if take.has_gap {
+        warning = Some(Message::plain(Step::Interrupted));
+    }
     if take.is_typed {
         // the watch would take this text for a correction of the last one
         crate::learning::stop();
-        let target = insertion_target(take.capture.target.as_ref());
+        let target = insertion_target(at_end.filter(|_| overlaps), take.capture.target.as_ref());
         match platform::insert::insert_text(&text, target.as_ref(), settings.keep_clipboard_without_target) {
             InsertOutcome::Inserted => {
                 if let Some(target) = target {
                     crate::learning::watch(app, target, text.clone());
                 }
             }
-            InsertOutcome::LeftOnClipboard => warning = warning.or(Some(Message::plain(Step::Copied))),
+            // where the text is matters more than how it was cleaned up
+            InsertOutcome::Unsure => warning = Some(Message::plain(Step::MaybeTyped)),
+            InsertOutcome::LeftOnClipboard => warning = Some(Message::plain(Step::Copied)),
             InsertOutcome::Failed(reason) => {
                 log::warn!("not typed: {reason}");
                 warning = Some(Message { saved: settings.save_history, ..Message::plain(Step::NotTyped) });
@@ -178,7 +193,8 @@ fn deliver(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: &Take, setting
     }
     let item =
         HistoryItem { recognized: (recognized != text).then_some(recognized), text, ..HistoryItem::of(take, None) };
-    if settings.save_history {
+    // one retried from History is there already, and must not stay "failed"
+    if settings.save_history || !take.is_typed {
         app.state::<AppState>().history().add(item.clone());
     }
     events::done(app, &item);
@@ -191,10 +207,17 @@ fn keep_failed(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: &Arc<Take>
     let item = HistoryItem::of(take, Some(message.why.clone()));
     let saved = settings.save_history && app.state::<AppState>().history().add_failed(item.clone(), &take.audio);
     if saved {
+        let kept = app.state::<AppState>().history().get(&item.id).cloned();
+        if kept.is_some_and(|kept| kept.failed.is_none()) {
+            // another try, from the capsule or from History, succeeded meanwhile
+            shared.end(job, None, Vec::new());
+            return;
+        }
         events::done(app, &item);
     }
     let message = Message { saved, ..message };
-    if message.why.needs_a_fix() {
+    // Without a place in History, this is the only chance to try again.
+    if saved && message.why.needs_a_fix() {
         shared.end(job, Some(message), Vec::new());
     } else {
         shared.end(job, Some(message.with(Button::Retry)), vec![Arc::clone(take)]);
@@ -226,8 +249,13 @@ impl Drop for LeavesTheLine<'_> {
 
 /// Where the text goes: the field focused now if it takes text (the user may have moved on
 /// while speaking), else the field focused at the start if it still takes text, else
-/// whatever is in front now.
-fn insertion_target(at_start: Option<&FocusTarget>) -> Option<FocusTarget> {
+/// whatever is in front now. `at_end`, the field focused when they finished speaking, comes
+/// first where it is given: another dictation was under way, and the field focused now may be
+/// meant for that one. Two replies must not end up in one chat.
+fn insertion_target(at_end: Option<&FocusTarget>, at_start: Option<&FocusTarget>) -> Option<FocusTarget> {
+    if let Some(target) = at_end.filter(|target| focus::is_editable(target)) {
+        return Some(target.clone());
+    }
     let now = focus::focused_target().filter(|target| !target.is_own_app());
     match (now, at_start) {
         (Some(now), _) if now.editable => Some(now),

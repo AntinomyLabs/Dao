@@ -25,7 +25,10 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
     if settings.llm_is_online() && !settings.cloud_notice_accepted {
         return skipped("read the note on online services in Settings first");
     }
-    let api_key = settings.llm_key();
+    let api_key = match settings.llm_key() {
+        Ok(key) => key,
+        Err(refused) => return skipped(&refused),
+    };
     if api_key.is_empty() && settings.llm_service().needs_key {
         return skipped("no API key");
     }
@@ -43,14 +46,15 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
         .and_then(|client| client.send(&request));
     match sent {
         Ok(completion) => {
-            let output = check::normalize_model_output(&completion.text);
+            let output = check::normalize_model_output(&completion.text, text);
             let protected = check::protected_terms(text, &context.terms);
             let screen = context.screen_text();
             match check::rejection_reason(text, &output, completion.finish_reason.as_deref(), &protected, &screen) {
                 None => Polished { text: output, warning: None },
                 Some(reason) => {
                     log::info!("model output rejected: {}", reason.as_str());
-                    unchanged(None)
+                    // said, or a model that never manages would look as if it had nothing to do
+                    skipped(&format!("answer not used: {}", reason.as_str()))
                 }
             }
         }

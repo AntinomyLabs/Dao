@@ -32,6 +32,10 @@ impl InputSwitch {
         InputSwitch { switched }
     }
 
+    pub(in crate::insert) fn is_switched(&self) -> bool {
+        self.switched.is_some()
+    }
+
     pub(in crate::insert) fn restore(self) {
         let Some((original, plain)) = self.switched else {
             return;

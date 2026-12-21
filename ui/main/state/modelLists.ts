@@ -39,7 +39,7 @@ async function load(listFor: ListFor, source: string, refresh: boolean) {
   try {
     list = await listOnlineModels(listFor, refresh);
   } catch (error) {
-    list = { ...(before?.list ?? { suggested: [], models: [], fetchedAt: null }), error: String(error) };
+    list = { ...(before?.list ?? { suggested: [], models: [], fetchedAt: null }), error: { cause: 'other', detail: String(error) } };
   }
   // an answer for a service chosen before must not replace the current one's
   if (request === latest[listFor]) store.set({ source, list, loading: false });

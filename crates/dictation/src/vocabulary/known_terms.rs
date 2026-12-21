@@ -65,3 +65,8 @@ pub(super) fn has_distinctive_casing(value: &str) -> bool {
     let uppercase = letters.filter(char::is_ascii_uppercase).count();
     uppercase >= 2 || (uppercase == 1 && !starts_uppercase)
 }
+
+/// Letters, and all of them capitals: an abbreviation ("SQL"), or a heading or button ("ERROR").
+pub(super) fn is_all_caps(value: &str) -> bool {
+    value.bytes().any(|b| b.is_ascii_uppercase()) && !value.bytes().any(|b| b.is_ascii_lowercase())
+}

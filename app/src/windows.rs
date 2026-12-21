@@ -1,34 +1,51 @@
-//! The two windows. Both are created at launch from
-//! tauri.conf.json and only ever shown and hidden, so they appear instantly.
+//! The two windows, as tauri.conf.json describes them. The capsule is created at launch and only
+//! ever shown and hidden, so it appears instantly. The main window exists only while it is open:
+//! its page takes about 100 MB, which 道 does not hold all day in the menu bar.
 
-use tauri::{AppHandle, Manager, PhysicalPosition, WindowEvent};
+use std::thread;
+
+use tauri::{
+    AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewWindow, WebviewWindowBuilder,
+};
 
 const MAIN: &str = "main";
 const CAPSULE: &str = "capsule";
 /// Gap between the capsule's window and the bottom of the screen (above the Dock), in logical
 /// pixels. The pill sits 11 more above it, in the window's see-through margin.
 const CAPSULE_BOTTOM_GAP: f64 = 28.0;
+/// As in tauri.conf.json.
+const CAPSULE_SIZE: (f64, f64) = (380.0, 56.0);
 
 pub fn setup(app: &AppHandle) {
     make_capsule_a_panel(app);
-    if let Some(main) = app.get_webview_window(MAIN) {
-        // Closing the main window hides it; the app keeps running in the tray.
-        let window = main.clone();
-        main.on_window_event(move |event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-        });
-    }
 }
 
+/// Opens the main window, or brings it to the front. Closing it leaves the app in the tray, since
+/// the capsule's window is still there.
 pub fn show_main(app: &AppHandle) {
     if let Some(main) = app.get_webview_window(MAIN) {
-        let _ = main.show();
-        let _ = main.unminimize();
-        let _ = main.set_focus();
+        return bring_forward(&main);
     }
+    // On a thread of its own: Windows locks up when a window is made while an event is handled.
+    let app = app.clone();
+    thread::spawn(move || match create_main(&app) {
+        Ok(main) => bring_forward(&main),
+        // asked for twice, and the other one was quicker
+        Err(tauri::Error::WebviewLabelAlreadyExists(_) | tauri::Error::WindowLabelAlreadyExists(_)) => {}
+        Err(error) => log::error!("the main window could not be opened: {error}"),
+    });
+}
+
+fn bring_forward(main: &WebviewWindow) {
+    let _ = main.show();
+    let _ = main.unminimize();
+    let _ = main.set_focus();
+}
+
+fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+    let config = app.config().app.windows.iter().find(|window| window.label == MAIN);
+    let config = config.ok_or(tauri::Error::WindowNotFound)?;
+    WebviewWindowBuilder::from_config(app, config)?.build()
 }
 
 /// Shows the capsule at the bottom centre of the screen the pointer is on, without taking
@@ -81,20 +98,30 @@ fn on_main_thread(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'stati
     }
 }
 
-fn capsule_position(app: &AppHandle, capsule: &tauri::WebviewWindow) -> Option<PhysicalPosition<i32>> {
+fn capsule_position(app: &AppHandle, capsule: &WebviewWindow) -> Option<Position> {
     let pointer = app.cursor_position().ok()?;
-    let monitor = app
-        .monitor_from_point(pointer.x, pointer.y)
-        .ok()
-        .flatten()
-        .or_else(|| capsule.primary_monitor().ok().flatten())?;
+    let primary = capsule.primary_monitor().ok().flatten();
+    // macOS looks a monitor up in points, but gives the pointer in pixels of the primary one.
+    let unit = if cfg!(target_os = "macos") { primary.as_ref().map_or(1.0, Monitor::scale_factor) } else { 1.0 };
+    let monitor = app.monitor_from_point(pointer.x / unit, pointer.y / unit).ok().flatten().or(primary)?;
     let area = monitor.work_area();
-    let size = capsule.outer_size().ok()?;
-    let gap = (CAPSULE_BOTTOM_GAP * monitor.scale_factor()) as i32;
-    Some(PhysicalPosition::new(
-        area.position.x + (area.size.width as i32 - size.width as i32) / 2,
-        area.position.y + area.size.height as i32 - size.height as i32 - gap,
-    ))
+    let scale = monitor.scale_factor();
+    if cfg!(target_os = "macos") {
+        // In points, which mean the same on every screen: pixels would be read at the scale of
+        // the screen the capsule was on last.
+        let (corner, size) = (area.position.to_logical::<f64>(scale), area.size.to_logical::<f64>(scale));
+        let place = bottom_centre((corner.x, corner.y), (size.width, size.height), 1.0);
+        return Some(LogicalPosition::new(place.0, place.1).into());
+    }
+    let corner = (f64::from(area.position.x), f64::from(area.position.y));
+    let place = bottom_centre(corner, (f64::from(area.size.width), f64::from(area.size.height)), scale);
+    Some(PhysicalPosition::new(place.0, place.1).into())
+}
+
+/// The capsule's top left corner in a screen's free area, with `scale` units to a logical pixel.
+fn bottom_centre(corner: (f64, f64), area: (f64, f64), scale: f64) -> (f64, f64) {
+    let (width, height) = (CAPSULE_SIZE.0 * scale, CAPSULE_SIZE.1 * scale);
+    (corner.0 + (area.0 - width) / 2.0, corner.1 + area.1 - height - CAPSULE_BOTTOM_GAP * scale)
 }
 
 #[cfg(target_os = "macos")]
@@ -131,4 +158,18 @@ fn make_capsule_a_panel(app: &AppHandle) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_capsule_sits_at_the_bottom_centre_of_its_screen() {
+        // a 1512×982 point MacBook with its menu bar and Dock, and a 1920×1080 screen right of it
+        assert_eq!(bottom_centre((0.0, 33.0), (1512.0, 869.0), 1.0), (566.0, 818.0));
+        assert_eq!(bottom_centre((1512.0, 25.0), (1920.0, 1055.0), 1.0), (2282.0, 996.0));
+        // in pixels, as Windows and Linux place it, on a screen at 150 %
+        assert_eq!(bottom_centre((0.0, 0.0), (2880.0, 1800.0), 1.5), (1155.0, 1674.0));
+    }
 }

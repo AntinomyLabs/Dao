@@ -22,6 +22,10 @@ impl InputSwitch {
         InputSwitch
     }
 
+    pub(super) fn is_switched(&self) -> bool {
+        false
+    }
+
     pub(super) fn restore(self) {}
 }
 

@@ -50,6 +50,8 @@ pub enum Unusable {
     MouseButton,
     /// Only modifiers held together, which cannot be told from the start of a shortcut.
     ModifiersOnly,
+    /// Copy, paste, switching apps: needed everywhere, every day.
+    Everyday,
 }
 
 impl fmt::Display for Unusable {
@@ -59,9 +61,26 @@ impl fmt::Display for Unusable {
             Unusable::Escape => "escape",
             Unusable::MouseButton => "mouseButton",
             Unusable::ModifiersOnly => "modifiersOnly",
+            Unusable::Everyday => "everyday",
         })
     }
 }
+
+/// With ⌘ (Ctrl elsewhere): copy, paste and the like. A combination is kept from every other app,
+/// so taking one of these would take it away.
+const EVERYDAY: [Key; 9] = [Key::A, Key::C, Key::F, Key::Q, Key::S, Key::V, Key::W, Key::X, Key::Z];
+
+const REPORTED_WITH_FN: [Key; 9] = [
+    Key::LeftArrow,
+    Key::RightArrow,
+    Key::UpArrow,
+    Key::DownArrow,
+    Key::Home,
+    Key::End,
+    Key::PageUp,
+    Key::PageDown,
+    Key::ForwardDelete,
+];
 
 impl Hotkey {
     /// A key combination as recorded: either side of a modifier counts, so Left ⌘ + Shift + K
@@ -92,9 +111,18 @@ impl Hotkey {
             return Err(Unusable::MouseButton);
         }
         let function_key = name.len() > 1 && name.starts_with('F') && name[1..].chars().all(|c| c.is_ascii_digit());
-        let commanding = Modifiers::CMD | Modifiers::CTRL | Modifiers::OPT | Modifiers::FN;
+        let mut commanding = Modifiers::CMD | Modifiers::CTRL | Modifiers::OPT;
+        // macOS reports Fn with these keys whether or not it is held.
+        if !REPORTED_WITH_FN.contains(&key) {
+            commanding |= Modifiers::FN;
+        }
         if !combo.modifiers.intersects(commanding) && !function_key {
             return Err(Unusable::NeedsModifier);
+        }
+        let main = if cfg!(target_os = "macos") { Modifiers::CMD } else { Modifiers::CTRL };
+        let switches_apps = key == Key::Tab && combo.modifiers.intersects(Modifiers::CMD | Modifiers::OPT);
+        if (combo.modifiers == main && EVERYDAY.contains(&key)) || switches_apps {
+            return Err(Unusable::Everyday);
         }
         Ok(())
     }
@@ -182,9 +210,15 @@ mod tests {
         assert_eq!(parsed("Cmd+Shift+Space").check(), Ok(()));
         assert_eq!(parsed("F5").check(), Ok(()));
         assert_eq!(parsed("fn").check(), Ok(()));
+        assert_eq!(parsed("Ctrl+Opt+C").check(), Ok(()));
+        let copy = if cfg!(target_os = "macos") { "Cmd+C" } else { "Ctrl+C" };
+        assert_eq!(parsed(copy).check(), Err(Unusable::Everyday));
+        assert_eq!(parsed("Cmd+Tab").check(), Err(Unusable::Everyday));
         assert_eq!(parsed("Shift+A").check(), Err(Unusable::NeedsModifier));
         assert_eq!(parsed("Space").check(), Err(Unusable::NeedsModifier));
         assert_eq!(parsed("Cmd+Escape").check(), Err(Unusable::Escape));
+        assert_eq!(Hotkey::combo(Modifiers::FN, Key::LeftArrow).check(), Err(Unusable::NeedsModifier));
+        assert_eq!(Hotkey::combo(Modifiers::FN | Modifiers::CMD_LEFT, Key::LeftArrow).check(), Ok(()));
         assert_eq!(Hotkey::combo(Modifiers::CMD, Key::MouseLeft).check(), Err(Unusable::MouseButton));
     }
 

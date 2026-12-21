@@ -29,8 +29,9 @@ impl Shared {
         Self { app, line: Mutex::new(line), changed: Condvar::new(), shown }
     }
 
-    pub fn phase(&self) -> Phase {
-        self.line().phase()
+    pub fn state(&self) -> (Phase, Option<Message>) {
+        let View { phase, message } = self.line().view();
+        (phase, message.map(|(_, message)| message))
     }
 
     pub fn holds(&self, job: u64) -> bool {
@@ -62,15 +63,20 @@ impl Shared {
         self.wait_until(|line| line.is_first(job) || !line.holds(job)).holds(job)
     }
 
-    /// Waits for `job`'s turn to type its text, after which it can no longer be cancelled.
-    /// False if it was cancelled before.
-    pub fn begin_typing(self: &Arc<Self>, job: u64) -> bool {
+    /// Waits for `job`'s turn to type its text, after which it can no longer be cancelled; `None`
+    /// if it was cancelled before. Says whether another dictation was under way meanwhile.
+    pub fn begin_typing(self: &Arc<Self>, job: u64) -> Option<bool> {
         let mut line = self.wait_until(|line| line.is_first(job) || !line.holds(job));
-        let held = line.holds(job);
+        let overlaps = line.holds(job).then(|| line.overlaps(job));
         line.set_phase(job, Phase::Inserting);
         drop(line);
         self.show();
-        held
+        overlaps
+    }
+
+    /// See [`Line::unfinished`]. Shows nothing, so it can be called while the app quits.
+    pub fn unfinished(&self) -> Vec<Arc<Take>> {
+        self.line().unfinished()
     }
 
     /// Waits until `job` is done or cancelled.

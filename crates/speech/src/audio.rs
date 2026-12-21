@@ -34,9 +34,15 @@ impl Audio {
     pub fn to_flac(&self) -> Option<Vec<u8>> {
         use flacenc::component::BitRepr;
         use flacenc::error::Verify;
+        const SHORTEST_BLOCK: usize = 16;
 
-        let samples: Vec<i32> = self.pcm().map(i32::from).collect();
         let config = flacenc::config::Encoder::default().into_verified().ok()?;
+        let mut samples: Vec<i32> = self.pcm().map(i32::from).collect();
+        // FLAC allows no block under 16 samples, but the encoder writes one, and names it in the
+        // header, when so few are left at the end: a moment of silence fills it up.
+        if (1..SHORTEST_BLOCK).contains(&(samples.len() % config.block_size)) {
+            samples.resize(samples.len().next_multiple_of(SHORTEST_BLOCK), 0);
+        }
         let source = flacenc::source::MemSource::from_samples(&samples, 1, 16, SAMPLE_RATE as usize);
         let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size).ok()?;
         let mut out = flacenc::bitsink::ByteSink::new();
@@ -115,6 +121,16 @@ mod tests {
         assert_eq!(reader.streaminfo().channels, 1);
         let samples: Vec<i32> = reader.samples().map(Result::unwrap).collect();
         assert_eq!(samples, audio.pcm().map(i32::from).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn flac_is_valid_at_every_length() {
+        for extra in [0, 1, 7, 15, 16, 17] {
+            let audio = Audio::new(vec![0.1; 4_096 * 2 + extra]);
+            let flac = audio.to_flac().unwrap();
+            let mut reader = claxon::FlacReader::new(&flac[..]).unwrap();
+            assert!(reader.samples().map(Result::unwrap).count() >= audio.samples().len(), "{extra} samples more");
+        }
     }
 
     #[test]

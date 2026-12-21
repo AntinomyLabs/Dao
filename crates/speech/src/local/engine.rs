@@ -1,12 +1,17 @@
 use std::path::Path;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::Duration;
 
-use transcribe_cpp::{Model, RunOptions, Session};
+use transcribe_cpp::{CancelToken, Model, RunOptions, Session};
 
 use crate::{Audio, RecognitionError, RecognitionRequest, Recognizer};
 
 /// How many hint words are passed to models that take a vocabulary.
 const VOCABULARY_LIMIT: usize = 50;
+/// How often to look whether the text is still wanted.
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// Recognition on this computer. Loading a model takes a moment, so the app creates this once
 /// (in the background, at launch) and keeps it while the model setting stays the same.
@@ -37,8 +42,25 @@ impl Recognizer for LocalRecognizer {
         };
         // One dictation at a time; a poisoned lock only means an earlier run panicked.
         let mut session = self.session.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let transcript = session.run(audio.samples(), &options).map_err(engine_error)?;
-        Ok(transcript.text.trim().to_owned())
+        let token = CancelToken::new();
+        session.set_cancel_token(&token);
+        let done = AtomicBool::new(false);
+        // A cancelled dictation must not keep the next one waiting for the engine.
+        let transcript = thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    if !(request.is_wanted)() {
+                        token.cancel();
+                        return;
+                    }
+                    thread::park_timeout(LOOK_EVERY);
+                }
+            });
+            let transcript = session.run(audio.samples(), &options);
+            done.store(true, Ordering::Relaxed);
+            transcript
+        });
+        Ok(transcript.map_err(engine_error)?.text.trim().to_owned())
     }
 }
 

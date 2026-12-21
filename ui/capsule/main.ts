@@ -8,8 +8,10 @@ import './capsule.css';
 import {
   cancelDictation,
   finishDictation,
+  getDictationState,
   inBrowserPreview,
   on,
+  setInterfaceLanguage,
   takeBackDictation,
   toggleDictation,
   type DictationState,
@@ -31,7 +33,8 @@ const finish = el<HTMLButtonElement>('finish');
 const again = el<HTMLButtonElement>('again');
 const quiet = el<HTMLParagraphElement>('quiet');
 // the pill's edge glows with the voice
-const meter = new Meter(el<HTMLCanvasElement>('meter'), (level) => pill.style.setProperty('--level', level.toFixed(3)));
+const glow = el('glow');
+const meter = new Meter(el<HTMLCanvasElement>('meter'), (level) => (glow.style.opacity = level.toFixed(2)));
 
 let strings = messageStrings(savedLang());
 let state: DictationState = { phase: 'idle', message: null };
@@ -62,7 +65,14 @@ function onState(next: DictationState) {
   render();
 }
 
-on('dictation-state', onState);
+// a tap may have come before this page was there to hear of it
+let heard = false;
+void on('dictation-state', (next) => {
+  heard = true;
+  onState(next);
+})
+  .then(getDictationState)
+  .then((now) => heard || onState(now));
 on('dictation-level', (level) => {
   meter.push(level);
   if (level === 0) return;
@@ -76,7 +86,10 @@ cancel.addEventListener('click', () => void cancelDictation());
 finish.addEventListener('click', () => void finishDictation());
 again.addEventListener('click', () => void takeBackDictation());
 
+// this page is always there, the main window's is not, so the tray hears the language from here
+void setInterfaceLanguage(savedLang());
 onLangSaved((lang) => {
+  void setInterfaceLanguage(lang);
   strings = messageStrings(lang);
   render();
 });

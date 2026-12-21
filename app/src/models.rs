@@ -7,10 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde::Serialize;
-use speech::local::{self, MODELS};
+use speech::local::{self, DownloadError, MODELS};
 use tauri::{AppHandle, Manager};
 
 use crate::events::{self, ModelDownload};
+use crate::session::{Cause, Why};
 use crate::state::AppState;
 
 /// A model as the UI shows it. Field names match `LocalModel` in ui/shared/api.ts.
@@ -61,11 +62,19 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     thread::spawn(move || {
         let state = app.state::<AppState>();
         let progress = |received, total| {
-            events::model_download(&app, ModelDownload { id: model.id, received, total, done: false, error: None });
+            if !cancel.load(Ordering::Relaxed) {
+                events::model_download(&app, ModelDownload { id: model.id, received, total, done: false, error: None });
+            }
         };
         let result = local::download(model, &state.dirs.models, &cancel, progress);
+        if cancel.load(Ordering::Relaxed) {
+            return; // said already, and another may be under way by now
+        }
         state.downloads.active.lock().unwrap_or_else(|p| p.into_inner()).remove(model.id);
-        let error = result.as_ref().err().map(ToString::to_string);
+        let error = result.as_ref().err().map(|error| match error {
+            DownloadError::Network(_) => Why { cause: Cause::Network, detail: error.to_string() },
+            _ => Why { cause: Cause::Other, detail: error.to_string() },
+        });
         events::model_download(
             &app,
             ModelDownload { id: model.id, received: 0, total: model.bytes, done: true, error },
@@ -77,13 +86,23 @@ pub fn download(app: &AppHandle, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Stops a download of it if one is running, unloads it, and deletes the file.
+/// Stops a download of it. Another can start at once; this one cleans up after itself, which may
+/// take until its connection says something or gives up.
+pub fn cancel_download(app: &AppHandle, id: &str) {
+    let state = app.state::<AppState>();
+    let stopped = state.downloads.active.lock().unwrap_or_else(|p| p.into_inner()).remove_entry(id);
+    if let Some((id, cancel)) = stopped {
+        cancel.store(true, Ordering::Relaxed);
+        // over, and nothing to say about it: it was the user's own doing
+        let error = Some(Why { cause: Cause::None, detail: String::new() });
+        events::model_download(app, ModelDownload { id, received: 0, total: 0, done: true, error });
+    }
+}
+
+/// Unloads it, and deletes the file.
 pub fn delete(state: &AppState, id: &str) -> Result<(), String> {
     let model = local::find(id).ok_or_else(|| format!("unknown model {id}"))?;
-    if let Some(cancel) = state.downloads.active.lock().unwrap_or_else(|p| p.into_inner()).get(model.id) {
-        cancel.store(true, Ordering::Relaxed);
-    }
-    state.recognizers.forget_local();
+    state.recognizers.forget_local(model.id);
     match local::installed_path(model, &state.dirs.models) {
         Some(path) => fs::remove_file(path).map_err(|e| e.to_string()),
         None => Ok(()),

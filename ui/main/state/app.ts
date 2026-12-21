@@ -2,7 +2,7 @@
 
 import { getAppInfo, type AppInfo } from '../../shared/api';
 
-let info: AppInfo = { version: '', platform: 'macos', appleSpeech: false };
+let info: AppInfo = { version: '', platform: 'macos', appleSpeech: false, damaged: [] };
 
 export async function loadAppInfo() {
   info = await getAppInfo();

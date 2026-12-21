@@ -46,10 +46,15 @@ impl Failure {
             // OpenAI's way of saying there is no credit; other 429s are rate limits.
             429 if message.contains("exceeded your current quota") => Some("no credits left"),
             403 if message.to_lowercase().contains("limit") => Some("key spending limit reached"),
-            403 => Some("key can't use this model"),
+            // Not offered where the request came from (a VPN that is off): the service says it best.
+            403 if ["country", "region", "territory"].iter().any(|word| message.to_lowercase().contains(word)) => None,
+            403 if ["model", "permission", "access"].iter().any(|word| message.to_lowercase().contains(word)) => {
+                Some("key can't use this model")
+            }
             // OpenRouter, when no provider of the model keeps to "data_collection": "deny".
             404 if message.contains("data policy") => Some("only providers that may train on it serve this model"),
             404 => Some("model not found"),
+            400 if is_unknown_model(&message.to_lowercase()) => Some("model not found"),
             _ => None,
         }
     }
@@ -88,6 +93,14 @@ impl From<Failure> for LlmError {
             None => Self::Transient(failure.to_string()),
         }
     }
+}
+
+/// Some services answer HTTP 400 to a model they do not have, or no longer have.
+fn is_unknown_model(message: &str) -> bool {
+    message.contains("model")
+        && ["not exist", "not found", "no such", "unknown model", "invalid model", "not a valid model"]
+            .iter()
+            .any(|words| message.contains(words))
 }
 
 /// The message in an error body, `{"error": {"message": "…"}}` or `{"error": "…"}`, shortened.
@@ -133,6 +146,10 @@ mod tests {
             reason(403, r#"{"error":{"message":"Access denied for model x."}}"#),
             Some("key can't use this model")
         );
+        assert_eq!(reason(403, r#"{"error":{"message":"Country, region, or territory not supported"}}"#), None);
+        assert_eq!(reason(403, "<html>blocked by the firewall</html>"), None, "not the service's answer");
+        assert_eq!(reason(400, r#"{"error":{"message":"Model Not Exist"}}"#), Some("model not found"));
+        assert_eq!(reason(400, r#"{"error":{"message":"keyterms not supported for this model"}}"#), None);
         assert_eq!(reason(404, ""), Some("model not found"));
         assert_eq!(
             reason(

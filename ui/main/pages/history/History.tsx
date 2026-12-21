@@ -7,6 +7,7 @@ import { day } from '../../lib/format';
 import { HistoryBar } from './HistoryBar';
 import { HistoryRow } from './HistoryRow';
 import { byDay, narrow, type Filter } from './filter';
+import { useNow } from '../../state/useNow';
 import { useHistory } from './useHistory';
 import './history.css';
 
@@ -14,6 +15,8 @@ export function History() {
   const t = useT();
   const lang = useLang();
   const { items, remove, clear } = useHistory();
+  // a window left open overnight: what was today is now yesterday
+  const now = useNow();
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const days = useMemo(() => items && byDay(narrow(items, query, filter)), [items, query, filter]);
@@ -37,7 +40,7 @@ export function History() {
         </p>
       )}
       {days?.map((run) => (
-        <Section key={run.key} title={day(run.at, lang, t.history)}>
+        <Section key={run.key} title={day(run.at, lang, t.history, now)}>
           {run.items.map((item) => (
             <HistoryRow key={item.id} item={item} onDelete={remove} />
           ))}

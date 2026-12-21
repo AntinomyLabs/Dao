@@ -54,8 +54,9 @@ pub fn watch(app: &AppHandle, target: FocusTarget, inserted: String) {
             found.into_iter().filter(|pair| !dictionary.knows(&pair.heard, &pair.written)).collect()
         };
         log::info!("learned {} correction(s) from an edit", found.len());
+        let keep = state.settings().save_history;
         let mut suggestions = state.suggestions();
-        if suggestions.add(&found) {
+        if suggestions.add(&found, keep) {
             events::suggestions_changed(&app, &suggestions.pending());
         }
     });
@@ -89,6 +90,10 @@ fn final_text(target: &FocusTarget, insertion: &Insertion, current: &impl Fn() -
         else {
             continue;
         };
+        // Sent, or thrown away: what is typed there next is not a correction of this.
+        if now.is_empty() {
+            break;
+        }
         if last.as_deref() == Some(now.as_str()) {
             settled = Some(now.clone());
         } else if now != insertion.inserted() {

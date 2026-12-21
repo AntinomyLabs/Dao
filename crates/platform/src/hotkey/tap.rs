@@ -3,8 +3,9 @@
 //! Ported from ElegantWhisper's `ShortcutDetector`. A tap is the hotkey pressed and released
 //! with nothing else in between: no other key, no other modifier, and no other modifier
 //! already held when it went down. That keeps Option+key, Option-click, Cmd+V and every other
-//! shortcut working as before. No clock and no system calls here, so the rules are tested
-//! directly.
+//! shortcut working as before. Some uses of a held modifier send no key event, such as scrolling
+//! and the volume keys, so a long hold is not a tap either. No clock and no system calls here,
+//! so the rules are tested directly.
 
 use std::time::{Duration, Instant};
 
@@ -27,32 +28,36 @@ pub(crate) enum KeyInput {
 /// Tracks one press of the hotkey.
 #[derive(Debug, Default)]
 pub(crate) struct TapDetector {
-    /// The hotkey is down.
-    down: bool,
+    /// Since when the hotkey is down.
+    down: Option<Instant>,
     /// Something else happened since it went down, so its release is not a tap.
     spoiled: bool,
 }
 
 impl TapDetector {
-    /// Feeds one event; returns what it completed, if anything.
-    pub fn handle(&mut self, input: KeyInput) -> Option<HotkeyEvent> {
+    /// Held longer than this, the hotkey was meant for something else.
+    const LONGEST: Duration = Duration::from_millis(1_000);
+
+    /// Feeds one event that came at `now`; returns what it completed, if anything.
+    pub fn handle(&mut self, input: KeyInput, now: Instant) -> Option<HotkeyEvent> {
         match input {
             KeyInput::Hotkey { down: true, others_held } => {
                 // Held keys repeat on some systems; only the first press counts.
-                if !self.down {
-                    self.down = true;
+                if self.down.is_none() {
+                    self.down = Some(now);
                     self.spoiled = others_held;
                 }
                 None
             }
             KeyInput::Hotkey { down: false, .. } => {
                 // A release without a press we saw (e.g. pressed before we started) is not a tap.
-                let tapped = self.down && !self.spoiled;
+                let short = self.down.is_some_and(|since| now.saturating_duration_since(since) <= Self::LONGEST);
+                let tapped = short && !self.spoiled;
                 self.reset();
                 tapped.then_some(HotkeyEvent::Tap)
             }
             KeyInput::OtherModifier | KeyInput::OtherKey => {
-                if self.down {
+                if self.down.is_some() {
                     self.spoiled = true;
                 }
                 None
@@ -99,14 +104,27 @@ mod tests {
 
     fn run(inputs: &[KeyInput]) -> Vec<HotkeyEvent> {
         let mut detector = TapDetector::default();
-        inputs.iter().filter_map(|&input| detector.handle(input)).collect()
+        let now = Instant::now();
+        inputs.iter().filter_map(|&input| detector.handle(input, now)).collect()
     }
 
     #[test]
     fn hotkey_alone_taps_on_release() {
         let mut detector = TapDetector::default();
-        assert_eq!(detector.handle(DOWN), None);
-        assert_eq!(detector.handle(UP), Some(HotkeyEvent::Tap));
+        let now = Instant::now();
+        assert_eq!(detector.handle(DOWN, now), None);
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(300)), Some(HotkeyEvent::Tap));
+    }
+
+    #[test]
+    fn a_long_hold_is_not_a_tap() {
+        // Control held to zoom with the scroll wheel, Option held for a fine step of the volume
+        let mut detector = TapDetector::default();
+        let now = Instant::now();
+        assert_eq!(detector.handle(DOWN, now), None);
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(1_400)), None);
+        assert_eq!(detector.handle(DOWN, now + Duration::from_millis(1_500)), None);
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(1_600)), Some(HotkeyEvent::Tap));
     }
 
     #[test]

@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { recordHotkey } from '../../../shared/api';
+import { useEffect, useState } from 'react';
+import { recordHotkey, stopRecordingHotkey } from '../../../shared/api';
 import { Button } from '../../components/Button';
 import { KeyHint } from '../../components/KeyHint';
 import { Row } from '../../components/Row';
@@ -32,6 +32,17 @@ export function HotkeyRow() {
       setRecording(false);
     }
   };
+
+  // On another page or in another app, the next keys pressed are not meant for this.
+  useEffect(() => {
+    if (!recording) return;
+    const stop = () => void stopRecordingHotkey();
+    addEventListener('blur', stop);
+    return () => {
+      removeEventListener('blur', stop);
+      stop();
+    };
+  }, [recording]);
 
   const mac = platform === 'macos';
   const example = (key: string) => hotkeyName(key, platform, t);

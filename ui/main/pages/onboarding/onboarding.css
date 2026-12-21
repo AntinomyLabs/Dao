@@ -1,7 +1,7 @@
 /* ---------- first-run walkthrough: a card over the dimmed, blurred window ---------- */
 .onboarding {
   position: fixed;
-  z-index: 150;
+  z-index: 90; /* under the strip the window is dragged by */
   inset: 0;
   display: grid;
   place-items: center;

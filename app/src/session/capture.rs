@@ -2,7 +2,8 @@
 //! milliseconds); the whole front window is read on a thread of its own while the user
 //! speaks, within its own time budget, and collected when recording stops.
 
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use cloud::transcription::{OpenAiTranscriber, OpenRouterTranscriber};
@@ -26,6 +27,29 @@ pub(super) struct Capture {
 struct WindowReading {
     reader: Mutex<Option<JoinHandle<WindowRead>>>,
     read: OnceLock<Option<WindowRead>>,
+    /// Set once the text is wanted, or nobody wants it any more: no more waiting for a slow app.
+    wanted: Arc<AtomicBool>,
+}
+
+impl WindowReading {
+    fn start(target: FocusTarget) -> Self {
+        let wanted = Arc::new(AtomicBool::new(false));
+        let is_wanted = Arc::clone(&wanted);
+        let reader = thread::spawn(move || focus::read_window(&target, &|| !is_wanted.load(Ordering::Relaxed)));
+        Self { reader: Mutex::new(Some(reader)), read: OnceLock::new(), wanted }
+    }
+
+    fn get(&self) -> Option<&WindowRead> {
+        self.wanted.store(true, Ordering::Relaxed);
+        let reader = || self.reader.lock().unwrap_or_else(PoisonError::into_inner).take();
+        self.read.get_or_init(|| reader()?.join().ok()).as_ref()
+    }
+}
+
+impl Drop for WindowReading {
+    fn drop(&mut self) {
+        self.wanted.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Capture {
@@ -38,11 +62,11 @@ impl Capture {
         let dictating = settings.after_recognition == AfterRecognition::Dictate;
 
         let reads_window = settings.use_window_words || (polishing && settings.share_window_text);
-        let window =
-            target.clone().filter(|_| reads_window).map(|target| thread::spawn(move || focus::read_window(&target)));
+        let window = target.clone().filter(|_| reads_window).map(WindowReading::start);
 
         let focused_terms = target
             .as_ref()
+            .filter(|_| settings.use_window_words)
             .map(|target| dictation::terms::focused_terms(&focus::snapshot(target).snippets()))
             .unwrap_or_default();
         let cursor_text = target
@@ -62,7 +86,8 @@ impl Capture {
         context.fills_in_names = dictating;
         log::info!(
             "dictating into {}: field {}, {} words in it, cursor text {}, window {}",
-            app_name.unwrap_or("nothing editable"),
+            // which apps are used when is history as well
+            app_name.filter(|_| settings.save_history).unwrap_or("an app"),
             if target.as_ref().is_some_and(|t| t.editable) { "editable" } else { "not editable" },
             focused_terms.len(),
             context.cursor_text.as_ref().map_or("not read".into(), |t| format!(
@@ -72,8 +97,7 @@ impl Capture {
             )),
             if window.is_some() { "being read" } else { "not read" },
         );
-        let window = WindowReading { reader: Mutex::new(window), read: OnceLock::new() };
-        Self { target, focused_terms, context, window }
+        Self { target, focused_terms, context, window: window.unwrap_or_default() }
     }
 
     /// For a recording made earlier, when only the app's name was kept.
@@ -86,8 +110,7 @@ impl Capture {
     /// The front window as read while the user spoke. The read is time-bounded, so this
     /// rarely waits.
     pub fn window(&self) -> Option<&WindowRead> {
-        let WindowReading { reader, read } = &self.window;
-        read.get_or_init(|| reader.lock().unwrap_or_else(PoisonError::into_inner).take()?.join().ok()).as_ref()
+        self.window.get()
     }
 }
 

@@ -12,6 +12,8 @@ use windows::Win32::System::DataExchange::{
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
 
+use crate::insert::Purpose;
+
 /// What the clipboard held: (format, bytes) pairs.
 pub(in crate::insert) struct SavedClipboard {
     formats: Vec<(u32, Vec<u8>)>,
@@ -20,11 +22,10 @@ pub(in crate::insert) struct SavedClipboard {
 /// The clipboard's sequence number right after our write.
 pub(in crate::insert) struct Mark(u32);
 
-pub(in crate::insert) fn save_clipboard() -> SavedClipboard {
+/// `None` when another app keeps the clipboard to itself.
+pub(in crate::insert) fn save_clipboard() -> Option<SavedClipboard> {
     let mut formats = Vec::new();
-    let Some(_open) = Open::new() else {
-        return SavedClipboard { formats };
-    };
+    let _open = Open::new()?;
     let mut format = 0;
     loop {
         // SAFETY: the clipboard is open on this thread.
@@ -42,7 +43,7 @@ pub(in crate::insert) fn save_clipboard() -> SavedClipboard {
             formats.push((format, bytes));
         }
     }
-    SavedClipboard { formats }
+    Some(SavedClipboard { formats })
 }
 
 impl SavedClipboard {
@@ -59,7 +60,7 @@ impl SavedClipboard {
     }
 }
 
-pub(in crate::insert) fn put_text(text: &str) -> Result<Mark, String> {
+pub(in crate::insert) fn put_text(text: &str, _purpose: Purpose) -> Result<Mark, String> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_ne_bytes()).collect();
     {

@@ -25,11 +25,6 @@ pub(crate) fn starts_with_ignoring_ascii_case(text: &str, prefix: &str) -> bool 
     text.as_bytes().get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
-/// Whether `text` contains `part`, ignoring the case of ASCII letters.
-pub(crate) fn contains_ignoring_ascii_case(text: &str, part: &str) -> bool {
-    part.is_empty() || text.as_bytes().windows(part.len()).any(|window| window.eq_ignore_ascii_case(part.as_bytes()))
-}
-
 /// Levenshtein distance: the fewest insertions, deletions and substitutions that turn `a` into
 /// `b`. Takes characters for whole texts and bytes for ASCII words.
 pub(crate) fn edit_distance<T: PartialEq>(a: &[T], b: &[T]) -> usize {
@@ -64,8 +59,6 @@ mod tests {
         assert!(starts_with_ignoring_ascii_case("Sure, here", "sure"));
         assert!(starts_with_ignoring_ascii_case("好的，以下是", "好的，"));
         assert!(!starts_with_ignoring_ascii_case("su", "sure"));
-        assert!(contains_ignoring_ascii_case("MY_API_KEY", "api_key"));
-        assert!(!contains_ignoring_ascii_case("tok", "token"));
     }
 
     #[test]

@@ -13,4 +13,4 @@ mod resample;
 pub use audio::{Audio, SAMPLE_RATE};
 pub use devices::input_devices;
 pub use recognizer::{RecognitionError, RecognitionRequest, Recognizer};
-pub use recorder::{RecordError, Recorder};
+pub use recorder::{RecordError, Recorded, Recorder};

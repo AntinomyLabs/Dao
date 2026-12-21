@@ -23,6 +23,14 @@ pub(crate) fn client() -> &'static Client {
         Client::builder()
             .user_agent(concat!("Dao/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(5))
+            // Uploads on a new connection start slowly: recognition took 0.4 s longer on one. So
+            // it is kept for the next dictation, which mostly comes within minutes.
+            .pool_idle_timeout(Duration::from_secs(15 * 60))
+            // It can die without a word when the network changes or the computer sleeps. Pings
+            // find out, so the next request opens a new one instead of waiting on it.
+            .http2_keep_alive_interval(Duration::from_secs(4))
+            .http2_keep_alive_timeout(Duration::from_secs(3))
+            .http2_keep_alive_while_idle(true)
             .build()
             .expect("the HTTP client could not start its TLS backend")
     })

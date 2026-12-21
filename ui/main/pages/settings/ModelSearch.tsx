@@ -40,6 +40,8 @@ export function ModelSearch({ list, value, onChoose }: Props) {
   };
 
   const keys = (e: KeyboardEvent) => {
+    // meant for the input method: Return takes what was typed, the arrows go through its candidates
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     const move = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[e.key];
     if (move) setActive(Math.max(0, Math.min(count - 1, at + move)));
     else if (e.key === 'Enter') choose(at);

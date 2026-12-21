@@ -1,6 +1,7 @@
 // Short messages in the corner: from the Rust side ('notice' events) and from failed calls.
 
 import { on, type Notice } from '../../shared/api';
+import { strings } from '../i18n';
 import { createStore } from './store';
 
 export interface Toast extends Notice {
@@ -27,5 +28,5 @@ export function dismiss(id: number) {
 }
 
 export function listenForNotices() {
-  on('notice', ({ kind, text }) => notify(kind, text));
+  on('notice', ({ kind, about, text }) => notify(kind, about ? strings().notices[about] : text));
 }

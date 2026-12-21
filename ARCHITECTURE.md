@@ -72,10 +72,14 @@ function or struct.
 - **The hot path stays lean.** No allocation or locking in the audio callback (it writes to a
   lock-free ring buffer); HTTPS connections are opened while you speak, not after; the window read
   runs in parallel with recording; the capsule window is created once and only shown and hidden.
+- **Idle costs nothing.** The main window's page exists only while the window is open, and nothing
+  animates or polls behind it.
 - **Small modules.** One responsibility per file; split before a file grows past a few hundred
   lines. Plain names over clever ones.
-- **Private text stays private.** Logs carry counts, never text. Text from the screen reaches a
-  language model only through the two opt-ins, redacted, and fenced as reference material.
+- **Private text stays private.** Logs carry counts, never text. Single words from the screen go
+  along as hints, unless "Learn words from the front window" is off; passages reach a language
+  model only through the two opt-ins, fenced as reference material. Links, addresses, long
+  numbers and secrets are taken out of the text first (`dictation::terms::private`).
 - **Nothing goes online by default.** New users get Apple's recognizer or an on-device model and
   no language model. Audio or text goes to an online service only after the user has read a
   short note on what that means (`cloud_notice_accepted`); the Rust side checks it too, so a

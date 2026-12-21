@@ -23,6 +23,7 @@ const en = {
     save: 'Save',
     delete: 'Delete',
     dismiss: 'Dismiss',
+    cancel: 'Cancel',
     interfaceLanguage: 'Interface language',
   },
   phase: {
@@ -42,6 +43,7 @@ const en = {
     paste: 'Paste your key. It’s kept in the system keychain.',
     replace: 'Paste a new key to replace the saved one',
     check: 'Check',
+    works: 'It works.',
     checking: 'Checking…',
     optional: 'optional',
   },
@@ -163,12 +165,17 @@ const en = {
       escape: 'Esc is kept for cancelling a dictation. Try another key.',
       mouseButton: 'Mouse buttons can’t start dictation. Press a key instead.',
       modifiersOnly: 'Modifiers alone look like the start of a shortcut. Tap just one, or add a key.',
+      everyday: 'That one is needed everywhere, for copying, pasting or switching apps. Try another.',
+      permission: 'Keys can’t be heard yet. Allow Accessibility first, in the Permissions tab.',
     } as Partial<Record<string, string>>,
     fnHint: 'macOS also acts on a lone 🌐/fn tap (emoji, dictation or input source), so set System Settings › Keyboard › “Press 🌐 key to” to “Do Nothing”.',
   },
 
   recognition: {
     provider: 'Who listens',
+    /** In place of what the downloadable models say about themselves in English. */
+    modelWords: {} as Partial<Record<string, { languages?: string; note: string }>>,
+    downloadFailed: (reason: string) => `The download failed: ${reason}`,
     apple: 'Apple’s recognizer',
     appleNote: 'Built into macOS. Nothing to download, and your voice stays on this Mac.',
     appleReady: 'Works right away',
@@ -187,7 +194,7 @@ const en = {
     modelNote: (service: string) => `The list comes from ${service}. Suggested are its newest models that suit dictation.`,
     wordsTitle: 'Words on screen',
     windowWords: 'Learn words from the front window',
-    windowWordsNote: 'Names and terms in the window you’re dictating into help recognition spell them right. With an online service, a few go along as hints.',
+    windowWordsNote: 'Names and terms in the window you’re dictating into help spell them right. Online services get a few of them as hints. Off, no word on screen is used.',
   },
 
   dictate: {
@@ -213,7 +220,7 @@ const en = {
 
   llm: {
     title: 'Language model',
-    lead: 'Used by Dictate. It receives the recognized text, the app’s name, and whatever you allow above.',
+    lead: 'Used by Dictate. It receives the recognized text, the app’s name, a few hint words, and whatever you allow above.',
     openrouterKey: 'Leave it empty to use your OpenRouter key from Recognition.',
     provider: 'Service',
     services: {} as ServiceWords,
@@ -260,6 +267,12 @@ const en = {
     familyNotes: {} as Partial<Record<string, string>>,
   },
 
+  /** For notices the Rust side sends by name. */
+  notices: {
+    hotkey: 'The dictation key can’t be heard yet. Settings › Permissions shows what is missing.',
+    damaged: (files: string) => `A file was damaged and couldn’t be read. It was set aside as ${files}, and Dao started a new one.`,
+  },
+
   cloud: {
     title: 'Before anything goes online',
     openSource: 'Dao is open source and has no telemetry. It never reports on what you say.',
@@ -302,7 +315,7 @@ const en = {
     privacyPoints: [
       'With recognition on this computer, your voice never leaves it.',
       'Online recognition sends the recording to the service you chose, with a few hint words from your dictionary and the screen.',
-      'Dictate sends the recognized text and the app’s name to your language model service. Screen text goes too only if you turn that on, with links, email addresses and secrets taken out.',
+      'Dictate sends the recognized text, the app’s name and a few hint words to your language model service. Whole passages from the screen go too only if you turn that on, with links, email addresses and secrets taken out.',
       'API keys are kept in the system keychain. This window never sees them again.',
       'Logs hold counts, never your words.',
       'History stays on this computer, and you can turn it off.',
@@ -353,6 +366,7 @@ const zh: Strings = {
     save: '保存',
     delete: '删除',
     dismiss: '关闭',
+    cancel: '取消',
     interfaceLanguage: '界面语言',
   },
   phase: {
@@ -372,6 +386,7 @@ const zh: Strings = {
     paste: '粘贴你的密钥，它会保存在系统钥匙串里',
     replace: '粘贴新的密钥来替换已保存的',
     check: '检查',
+    works: '可以用。',
     checking: '检查中…',
     optional: '可不填',
   },
@@ -492,12 +507,20 @@ const zh: Strings = {
       escape: 'Esc 留给取消听写用，请换一个键。',
       mouseButton: '鼠标按键不能用来开始听写，请按键盘上的键。',
       modifiersOnly: '只按修饰键，看起来像快捷键的开头。请单独轻按一个，或者再加一个键。',
+      everyday: '这组键到处都要用（复制、粘贴、切换应用之类），请换一组。',
+      permission: '现在还听不到按键，请先在“权限”里允许辅助功能。',
     },
     fnHint: 'macOS 自己也会响应单独按 🌐/fn（表情、听写或切换输入法），请在 系统设置 › 键盘 里把“按下 🌐 键时”设为“无操作”。',
   },
 
   recognition: {
     provider: '由谁来听',
+    modelWords: {
+      'sensevoice-small': { note: '最快、最小，中英混说很准。商用前请先看模型的许可。' },
+      'qwen3-asr-0.6b': { languages: '30 种语言 · 22 种中文方言', note: '长句和难句更准，速度慢一些。Apache-2.0 许可。' },
+      'whisper-large-v3-turbo': { languages: '99 种语言', note: '适合前两个不支持的语言。MIT 许可。' },
+    },
+    downloadFailed: (reason) => `下载没成功：${reason}`,
     apple: '苹果自带识别',
     appleNote: 'macOS 自带，无需下载，声音只留在这台 Mac 上。',
     appleReady: '开箱即用',
@@ -516,7 +539,7 @@ const zh: Strings = {
     modelNote: (service) => `列表来自 ${service}，推荐的是其中适合听写的最新模型。`,
     wordsTitle: '屏幕上的词',
     windowWords: '从前台窗口学习词语',
-    windowWordsNote: '你正在输入的窗口里的人名和术语，能帮助识别把它们写对。使用在线服务时，其中一小部分会作为提示一起发送。',
+    windowWordsNote: '你正在输入的窗口里的人名和术语，能帮助把它们写对。在线服务会收到其中一小部分作为提示。关掉后，不会用到屏幕上的任何词。',
   },
 
   dictate: {
@@ -541,7 +564,7 @@ const zh: Strings = {
 
   llm: {
     title: '语言模型',
-    lead: '整理会用到它。它会收到识别出的文字、应用名称，以及你在上面允许的内容。',
+    lead: '整理会用到它。它会收到识别出的文字、应用名称、少量提示词，以及你在上面允许的内容。',
     openrouterKey: '留空时，会使用“识别”里的 OpenRouter 密钥。',
     provider: '服务',
     services: {
@@ -602,6 +625,11 @@ const zh: Strings = {
     },
   },
 
+  notices: {
+    hotkey: '听写键现在还用不了，在“设置 › 权限”里可以看到缺了什么。',
+    damaged: (files) => `有文件损坏，读不出来。原文件已另存为 ${files}，道重新建了一份。`,
+  },
+
   cloud: {
     title: '上云之前，请先了解',
     openSource: '道是开源软件，没有任何遥测代码，不会上报你说的内容。',
@@ -643,7 +671,7 @@ const zh: Strings = {
     privacyPoints: [
       '使用本机识别时，你的声音不会离开这台电脑。',
       '使用在线识别时，录音会发送给你选择的服务，并附带少量来自词典和屏幕的提示词。',
-      '整理会把识别出的文字和应用名称发送给你的语言模型服务。屏幕上的文字只有在你开启后才会发送，并且会先去掉链接、邮箱地址和密钥。',
+      '整理会把识别出的文字、应用名称和少量提示词发送给你的语言模型服务。屏幕上的整段文字只有在你开启后才会发送，并且会先去掉链接、邮箱地址和密钥。',
       'API 密钥保存在系统钥匙串里，这个窗口不会再读到它们。',
       '日志只记录数量，从不记录你说的话。',
       '历史记录只保存在本机，也可以关闭。',

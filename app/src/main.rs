@@ -52,12 +52,15 @@ fn main() {
             commands::list_models,
             commands::download_model,
             commands::delete_model,
+            commands::cancel_download,
             commands::list_input_devices,
             commands::get_app_info,
             commands::record_hotkey,
+            commands::stop_recording_hotkey,
             commands::get_default_prompt,
             commands::list_llm_providers,
             commands::list_online_models,
+            commands::get_dictation_state,
             commands::toggle_dictation,
             commands::finish_dictation,
             commands::cancel_dictation,
@@ -79,16 +82,21 @@ fn main() {
             app.state::<AppState>().read_launch_at_login();
             tray::setup(handle)?;
             windows::setup(handle);
-            // Opened by the system at login, 道 waits in the tray until it is wanted.
-            if !platform::login::opened_at_login() {
+            // Opened by the system at login, 道 waits in the tray until it is wanted, or until it
+            // needs something: without its permissions it would sit there deaf.
+            if !platform::login::opened_at_login() || !permissions::all_granted() {
                 windows::show_main(handle);
             }
+            platform::focus::prepare(app.state::<AppState>().slow_apps().ids());
             hotkey::listen(handle);
             permissions::watch(handle);
-            // Load the on-device model now, so the first dictation does not wait for it.
+            // Load the on-device model now, so the first dictation does not wait for it. Off the
+            // main thread like the keychain, which may ask the user before it answers.
             let handle = handle.clone();
             std::thread::spawn(move || {
                 let state = handle.state::<AppState>();
+                keys::sort_old_llm_key(&state.settings().llm_provider);
+                speech::local::clean_up(&state.dirs.models);
                 state.recognizers.preload(&state.settings(), &state.dirs.models);
             });
             Ok(())
@@ -96,13 +104,12 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("道 failed to start");
 
-    app.run(|app, event| {
+    app.run(|app, event| match event {
         // Clicking the Dock icon brings the main window back.
         #[cfg(target_os = "macos")]
-        if let RunEvent::Reopen { .. } = event {
-            windows::show_main(app);
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = (app, event);
+        RunEvent::Reopen { .. } => windows::show_main(app),
+        // What was spoken and not typed yet waits in History for the next launch.
+        RunEvent::Exit => app.state::<AppState>().keep_unfinished(),
+        _ => {}
     });
 }

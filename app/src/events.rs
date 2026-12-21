@@ -3,7 +3,7 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
-use crate::session::Message;
+use crate::session::{Message, Why};
 use crate::settings::Settings;
 use crate::stores::HistoryItem;
 
@@ -26,6 +26,8 @@ struct DictationState<'a> {
 #[derive(Clone, Serialize)]
 struct Notice<'a> {
     kind: &'static str,
+    /// What it is about, for which the window has words; it shows `text` for any other.
+    about: Option<&'static str>,
     text: &'a str,
 }
 
@@ -35,8 +37,9 @@ pub struct ModelDownload<'a> {
     pub id: &'a str,
     pub received: u64,
     pub total: u64,
+    /// Over, one way or the other: `error` says which.
     pub done: bool,
-    pub error: Option<String>,
+    pub error: Option<Why>,
 }
 
 pub fn state(app: &AppHandle, phase: Phase, message: Option<&Message>) {
@@ -54,8 +57,8 @@ pub fn done(app: &AppHandle, item: &HistoryItem) {
     emit(app, "dictation-done", item);
 }
 
-pub fn error(app: &AppHandle, text: &str) {
-    emit(app, "notice", Notice { kind: "error", text });
+pub fn error(app: &AppHandle, about: Option<&'static str>, text: &str) {
+    emit(app, "notice", Notice { kind: "error", about, text });
 }
 
 pub fn model_download(app: &AppHandle, progress: ModelDownload<'_>) {

@@ -28,7 +28,11 @@ export function Dictionary() {
     }
     try {
       const term = await addTerm(text);
-      setTerms((list) => [...(list ?? []), term]);
+      // a word that was there in another case is respelled, not added
+      setTerms((list) => {
+        const terms = list ?? [];
+        return terms.some((t) => t.id === term.id) ? terms.map((t) => (t.id === term.id ? term : t)) : [...terms, term];
+      });
       return true;
     } catch (error) {
       notifyError(error);

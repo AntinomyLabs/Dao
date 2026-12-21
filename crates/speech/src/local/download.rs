@@ -1,7 +1,7 @@
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -36,15 +36,44 @@ pub fn download(
     model: &Model,
     dir: &Path,
     cancel: &AtomicBool,
-    mut on_progress: impl FnMut(u64, u64),
+    on_progress: impl FnMut(u64, u64),
 ) -> Result<PathBuf, DownloadError> {
     fs::create_dir_all(dir)?;
-    let target = dir.join(model.file);
-    let partial = dir.join(format!("{}.part", model.file));
+    // a name of its own: one that was cancelled may still be on its way out
+    static ATTEMPT: AtomicU64 = AtomicU64::new(0);
+    let partial = dir.join(format!("{}.{}.part", model.file, ATTEMPT.fetch_add(1, Ordering::Relaxed)));
+    let done = fetch(model, &partial, cancel, on_progress).and_then(|()| {
+        let target = dir.join(model.file);
+        fs::rename(&partial, &target)?;
+        Ok(target)
+    });
+    if done.is_err() {
+        // half a model is hundreds of megabytes of nothing
+        let _ = fs::remove_file(&partial);
+    }
+    done
+}
 
+/// Deletes what downloads left behind when the app quit in the middle. Call it at launch only.
+pub fn clean_up(dir: &Path) {
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        if entry.path().extension().is_some_and(|extension| extension == "part") {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Streams the model into `partial` and checks it.
+fn fetch(
+    model: &Model,
+    partial: &Path,
+    cancel: &AtomicBool,
+    mut on_progress: impl FnMut(u64, u64),
+) -> Result<(), DownloadError> {
     let client = reqwest::blocking::Client::builder()
         .connect_timeout(Duration::from_secs(15))
-        .timeout(None)
+        // for each read, not the whole: a server gone quiet ends the download
+        .timeout(Duration::from_secs(30))
         .build()
         .map_err(|error| DownloadError::Network(error.to_string()))?;
     let mut response = client
@@ -54,15 +83,13 @@ pub fn download(
         .map_err(|error| DownloadError::Network(error.to_string()))?;
     let total = response.content_length().unwrap_or(model.bytes);
 
-    let mut file = File::create(&partial)?;
+    let mut file = File::create(partial)?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0; 1 << 20];
     let mut received = 0;
     let mut last_report = Instant::now();
     loop {
         if cancel.load(Ordering::Relaxed) {
-            drop(file);
-            let _ = fs::remove_file(&partial);
             return Err(DownloadError::Cancelled);
         }
         let read = response.read(&mut buffer).map_err(|error| DownloadError::Network(error.to_string()))?;
@@ -78,13 +105,9 @@ pub fn download(
         }
     }
     file.sync_all()?;
-    drop(file);
-
     if format!("{:x}", hasher.finalize()) != model.sha256 {
-        let _ = fs::remove_file(&partial);
         return Err(DownloadError::Checksum);
     }
-    fs::rename(&partial, &target)?;
     on_progress(received, total);
-    Ok(target)
+    Ok(())
 }

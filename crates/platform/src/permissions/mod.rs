@@ -23,7 +23,7 @@ use windows as sys;
 use serde::{Deserialize, Serialize};
 
 /// Something the system asks the user to allow.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionKind {
     Microphone,

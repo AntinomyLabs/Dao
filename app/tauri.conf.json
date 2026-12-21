@@ -16,6 +16,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "道",
         "url": "index.html",
         "width": 980,
@@ -31,7 +32,7 @@
         "label": "capsule",
         "title": "道",
         "url": "capsule.html",
-        "width": 320,
+        "width": 380,
         "height": 56,
         "visible": false,
         "decorations": false,

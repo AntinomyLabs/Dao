@@ -7,9 +7,11 @@ use std::sync::{Mutex, PoisonError};
 
 use arboard::Clipboard;
 
-/// What the clipboard held, if it was text.
+use crate::insert::Purpose;
+
+/// The text the clipboard held.
 pub(in crate::insert) struct SavedClipboard {
-    text: Option<String>,
+    text: String,
 }
 
 /// The text we put on the clipboard. Linux has no change counter, so "still ours" means
@@ -27,20 +29,18 @@ fn with_clipboard<R>(f: impl FnOnce(&mut Clipboard) -> R) -> Option<R> {
     slot.as_mut().map(f)
 }
 
-pub(in crate::insert) fn save_clipboard() -> SavedClipboard {
-    SavedClipboard { text: with_clipboard(|clipboard| clipboard.get_text().ok()).flatten() }
+/// `None` when it held nothing, or something else than text.
+pub(in crate::insert) fn save_clipboard() -> Option<SavedClipboard> {
+    with_clipboard(|clipboard| clipboard.get_text().ok()).flatten().map(|text| SavedClipboard { text })
 }
 
 impl SavedClipboard {
     pub(in crate::insert) fn restore(self) {
-        with_clipboard(|clipboard| match self.text {
-            Some(text) => clipboard.set_text(text),
-            None => clipboard.clear(),
-        });
+        with_clipboard(|clipboard| clipboard.set_text(self.text));
     }
 }
 
-pub(in crate::insert) fn put_text(text: &str) -> Result<Mark, String> {
+pub(in crate::insert) fn put_text(text: &str, _purpose: Purpose) -> Result<Mark, String> {
     with_clipboard(|clipboard| clipboard.set_text(text))
         .ok_or("no clipboard")?
         .map_err(|e| format!("the clipboard refused the text: {e}"))?;

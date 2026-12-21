@@ -3,7 +3,7 @@ use dictation::Language;
 use crate::Audio;
 
 /// What a recognizer may use besides the audio.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct RecognitionRequest<'a> {
     pub language: Language,
     /// Words likely to be said, most important first: the user's dictionary, then words on
@@ -11,6 +11,9 @@ pub struct RecognitionRequest<'a> {
     pub hints: &'a [String],
     /// The app being dictated into, for services that accept a prompt.
     pub app_name: Option<&'a str>,
+    /// Whether anyone still waits for the text. A recognizer that keeps this computer busy, or
+    /// others waiting, looks now and then and gives up.
+    pub is_wanted: &'a (dyn Fn() -> bool + Sync),
 }
 
 /// Turns recorded speech into text. Each on-device engine and each online service is one

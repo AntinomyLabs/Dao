@@ -4,12 +4,13 @@
 //! Ported from ElegantWhisper's `TextInjector`. The steps and their order are the same on
 //! every system and live here; each system's module supplies the pieces:
 //!
-//! - `save_clipboard() -> SavedClipboard` (every format it holds) and `SavedClipboard::restore`
-//! - `put_text(&str) -> Result<Mark, String>` and `holds(&Mark) -> bool` (the clipboard still
-//!   holds our text, so restoring will not overwrite something the user copied meanwhile)
+//! - `save_clipboard() -> Option<SavedClipboard>` (every format it holds; `None` when that
+//!   cannot be read, and then it is not put back either) and `SavedClipboard::restore`
+//! - `put_text(&str, Purpose) -> Result<Mark, String>` and `holds(&Mark) -> bool` (the clipboard
+//!   still holds our text, so restoring will not overwrite something the user copied meanwhile)
 //! - `activate(&FocusTarget)` brings the target's app or window to the front
 //! - `refocus(&FocusTarget)` gives the target's element keyboard focus again
-//! - `InputSwitch::to_plain()` / `restore()` (macOS leaves CJK input methods for the paste)
+//! - `InputSwitch::to_plain()` / `is_switched()` / `restore()` (macOS leaves CJK input methods for the paste)
 //! - `press_paste(&FocusTarget) -> Result<(), String>`
 //! - `can_wait_here() -> bool`: this thread may wait for a pending restore (on macOS the
 //!   restore runs on the main thread, so the main thread must not wait for it)
@@ -30,15 +31,18 @@ use windows as sys;
 
 use std::sync::Mutex;
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::focus::{self, FocusTarget};
+use crate::focus::{self, FocusTarget, Reach};
 
 /// How an insertion ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InsertOutcome {
     /// The paste shortcut was sent to the field.
     Inserted,
+    /// The paste shortcut was sent, but what has focus does not look like a text field, so the
+    /// text also stays on the clipboard.
+    Unsure,
     /// The text is on the clipboard for the user to paste: there was no field to paste into,
     /// or the field changed before the paste.
     LeftOnClipboard,
@@ -46,23 +50,50 @@ pub enum InsertOutcome {
     Failed(String),
 }
 
-/// After bringing the target forward, wait this long before checking focus and pasting.
+/// What text is put on the clipboard for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Purpose {
+    /// To be pasted by us in a moment, and gone after: clipboard histories should not list it.
+    Paste,
+    /// For the user to paste.
+    Keep,
+}
+
+/// After bringing the target forward or changing the input method, wait this long before
+/// checking focus and pasting.
 const SETTLE: Duration = Duration::from_millis(150);
+/// After asking for focus in the field again, it may take this long to get it.
+const REFOCUS: Duration = Duration::from_millis(300);
+/// The app has taken the shortcut out of the input method's reach by then.
+const KEYS_TAKEN: Duration = Duration::from_millis(150);
 /// Apps read the clipboard after the paste shortcut, some of them lazily. Restoring sooner
-/// would paste the old clipboard instead of the text.
+/// would paste the old clipboard instead of the text. Where the field can be read, the text
+/// showing up in it says when; a busy app then gets longer, and a quick one less.
 const RESTORE_AFTER: Duration = Duration::from_millis(700);
+const RESTORE_AT_LAST: Duration = Duration::from_millis(1_500);
+const LOOK_EVERY: Duration = Duration::from_millis(50);
 
 /// One insertion at a time, each after the previous one's clipboard restore.
 static TURN: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+/// Our own paste keys pass the hotkey's listener within this time.
+const OWN_KEYS: Duration = Duration::from_millis(100);
+static PASTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The key events of this moment are most likely our own paste shortcut.
+pub(crate) fn is_pasting() -> bool {
+    let at = *PASTED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    at.is_some_and(|at| at.elapsed() < OWN_KEYS)
+}
 
 /// Inserts `text` into `target`'s field by pasting it, then restores the clipboard in the
 /// background. Blocks for about 0.2 s; call it off the UI thread.
 ///
 /// Pass the field focused now if it is editable, else the one focused when dictation started.
-/// A target without an editable element (an app that exposes none, like some Electron
-/// editors) still gets the paste while its app is in front. With no target, the text is left
-/// on the clipboard when `keep_on_clipboard_without_target` is set, else nothing happens.
-pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_on_clipboard_without_target: bool) -> InsertOutcome {
+/// With `keep_without_field`, text that has no field to go to stays on the clipboard: when there
+/// is no target, and when the target is not a text field as far as the system can tell. The
+/// latter still gets the paste while its app is in front, since some fields do not say so.
+pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_without_field: bool) -> InsertOutcome {
     let mut pending = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(restore) = pending.take()
         && sys::can_wait_here()
@@ -73,72 +104,175 @@ pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_on_clipboard_w
     // 道's own windows take a paste only into a real text field.
     let target = target.filter(|target| !target.is_own_app() || focus::is_editable(target));
     let Some(target) = target else {
-        if !keep_on_clipboard_without_target {
+        if !keep_without_field {
             return InsertOutcome::Failed("no text field to insert into".into());
         }
-        return match sys::put_text(text) {
-            Ok(_) => InsertOutcome::LeftOnClipboard,
-            Err(e) => InsertOutcome::Failed(e),
-        };
+        return leave(text);
     };
 
     // Every format the clipboard holds (rich text, images, files), not just plain text.
     let saved = sys::save_clipboard();
-    let mark = match sys::put_text(text) {
+    let mark = match sys::put_text(text, Purpose::Paste) {
         Ok(mark) => mark,
         Err(e) => return InsertOutcome::Failed(e),
     };
+    // The user may be in another app by now: borrow the front for the paste, then give it back.
+    let elsewhere = focus::focused_target().filter(|now| now.pid != target.pid && target.pid != 0);
     sys::activate(target);
     let input = sys::InputSwitch::to_plain();
-    thread::sleep(SETTLE);
+    // Nothing to wait for with the app in front already and the input method as it was.
+    if elsewhere.is_some() || input.is_switched() || !cfg!(target_os = "macos") {
+        thread::sleep(SETTLE);
+    }
 
+    let go_back = move || {
+        if let Some(there) = elsewhere {
+            sys::activate(&there);
+        }
+    };
     if !ready_to_paste(target) {
         input.restore();
+        go_back();
         log::info!("insert: focus moved before the paste; text left on the clipboard");
-        return InsertOutcome::LeftOnClipboard;
+        return leave(text);
     }
+    let arrival = Arrival::before(target, text);
+    *PASTED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
     if let Err(e) = sys::press_paste(target) {
         input.restore();
+        go_back();
         log::warn!("insert: paste shortcut not sent: {e}");
-        return InsertOutcome::LeftOnClipboard;
+        return leave(text);
     }
 
+    let unsure = keep_without_field && is_surely_no_field(target);
+    let kept = unsure.then(|| text.to_owned());
     let restore = thread::Builder::new().name("dao-clipboard-restore".into()).spawn(move || {
-        thread::sleep(RESTORE_AFTER);
-        if sys::holds(&mark) {
-            saved.restore();
-        }
+        thread::sleep(KEYS_TAKEN);
         input.restore();
+        go_back();
+        arrival.wait(KEYS_TAKEN);
+        if !sys::holds(&mark) {
+            return; // the user copied something meanwhile
+        }
+        match (kept, saved) {
+            (Some(text), _) => drop(sys::put_text(&text, Purpose::Keep)),
+            (None, Some(saved)) => saved.restore(),
+            (None, None) => {}
+        }
     });
     match restore {
         Ok(handle) => *pending = Some(handle),
         Err(e) => log::warn!("insert: clipboard will not be restored: {e}"),
     }
-    InsertOutcome::Inserted
+    if unsure { InsertOutcome::Unsure } else { InsertOutcome::Inserted }
+}
+
+/// Leaves the text on the clipboard for the user to paste.
+fn leave(text: &str) -> InsertOutcome {
+    match sys::put_text(text, Purpose::Keep) {
+        Ok(_) => InsertOutcome::LeftOnClipboard,
+        Err(e) => InsertOutcome::Failed(e),
+    }
+}
+
+/// Something has focus, and it says it is not a text field: a list, a button, a page. An app
+/// that says nothing at all gets the benefit of the doubt.
+fn is_surely_no_field(target: &FocusTarget) -> bool {
+    !target.editable
+        && focus::focused_target().is_some_and(|now| now.pid == target.pid && !now.editable && now.has_element())
 }
 
 /// The target's app is in front and a field there will take the paste.
 ///
 /// Browsers and Electron editors often expose a new element for the same insertion point
 /// after activation, so any editable field focused in the same app counts. When the app
-/// reports no focused field for a moment, the original one counts if it is still editable,
-/// and gets focus back first. A target that had no editable field to begin with (an app that
-/// exposes none) gets the paste whenever its app is in front.
+/// reports no focused field, the original one is asked to take focus back, and must have it: it
+/// may belong to a tab or window that is no longer in front. A target that had no editable
+/// field to begin with gets the paste whenever its app is in front.
 fn ready_to_paste(target: &FocusTarget) -> bool {
     if target.pid == 0 {
         // The system could not tell which app had focus (Linux without accessibility);
         // paste into whatever has it, as the user expects.
         return true;
     }
-    let Some(now) = focus::focused_target().filter(|now| now.pid == target.pid) else {
+    let focused = || focus::focused_target().filter(|now| now.pid == target.pid);
+    let Some(now) = focused() else {
         return false;
     };
     if !target.editable || now.editable {
         return true;
     }
-    if focus::is_editable(target) {
-        sys::refocus(target);
-        return true;
+    if !focus::is_editable(target) {
+        return false;
     }
-    false
+    sys::refocus(target);
+    let asked = Instant::now();
+    loop {
+        thread::sleep(LOOK_EVERY);
+        if focused().is_some_and(|now| now.editable) {
+            return true;
+        }
+        if asked.elapsed() >= REFOCUS {
+            return false;
+        }
+    }
+}
+
+/// Tells when the pasted text has arrived in the field.
+struct Arrival {
+    /// `None` when the field cannot be read, or already ended like this before the paste.
+    seen_in: Option<FocusTarget>,
+    ending: String,
+}
+
+impl Arrival {
+    fn before(target: &FocusTarget, text: &str) -> Self {
+        let ending = ending(text);
+        let before = focus::text_around_cursor(target, REACH).map(|(before, _)| before);
+        let can_tell = !ending.is_empty() && before.is_some_and(|before| !ends_with(&before, &ending));
+        Self { seen_in: can_tell.then(|| target.clone()), ending }
+    }
+
+    /// Waits until the app has surely read the clipboard; `waited` of that is over already.
+    fn wait(self, waited: Duration) {
+        let Some(target) = self.seen_in else {
+            return thread::sleep(RESTORE_AFTER.saturating_sub(waited));
+        };
+        let started = Instant::now();
+        while waited + started.elapsed() < RESTORE_AT_LAST {
+            if focus::text_around_cursor(&target, REACH).is_some_and(|(before, _)| ends_with(&before, &self.ending)) {
+                return;
+            }
+            thread::sleep(LOOK_EVERY);
+        }
+    }
+}
+
+const REACH: Reach = Reach { before: 80, after: 0 };
+/// Enough of the text's end to tell it from what was there.
+const ENDING: usize = 12;
+
+/// The last characters of `text` without spaces and line breaks, which fields change.
+fn ending(text: &str) -> String {
+    let mut last: Vec<char> = text.chars().rev().filter(|c| !c.is_whitespace()).take(ENDING).collect();
+    last.reverse();
+    last.into_iter().collect()
+}
+
+fn ends_with(before: &str, ending: &str) -> bool {
+    before.chars().filter(|c| !c.is_whitespace()).collect::<String>().ends_with(ending)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_is_known_by_its_ending_whatever_the_field_does_to_spaces() {
+        let ending = ending("先跑一遍 cargo test，\n再把结果发给我。");
+        assert_eq!(ending, "est，再把结果发给我。");
+        assert!(ends_with("你好。先跑一遍 cargo test， 再把结果发给我。\n", &ending));
+        assert!(!ends_with("你好。先跑一遍 cargo test", &ending));
+    }
 }

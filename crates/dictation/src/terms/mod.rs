@@ -12,8 +12,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use private::{PRIVATE_TEXT, looks_private};
-
 /// Terms taken from the focused field.
 pub const FOCUSED_TERM_LIMIT: usize = 30;
 
@@ -57,7 +55,12 @@ const KNOWN_TERMS: &[&str] = &[
 
 /// Technical terms in the focused field's text, in order of appearance.
 pub fn focused_terms(snippets: &[String]) -> Vec<String> {
-    technical_terms(snippets, FOCUSED_TERM_LIMIT)
+    technical_terms(&without_private_text(snippets), FOCUSED_TERM_LIMIT)
+}
+
+/// Taken out before the text is split into words: half a key is no longer known as one.
+fn without_private_text(texts: &[String]) -> Vec<String> {
+    texts.iter().map(|text| redact_private_text(text)).collect()
 }
 
 /// Words in the front window's text: technical terms first, then capitalized names such as
@@ -65,6 +68,7 @@ pub fn focused_terms(snippets: &[String]) -> Vec<String> {
 /// recognition, where ordinary English words are never rewritten, so a few sentence-initial words
 /// in the list are harmless.
 pub fn window_terms(texts: &[String], limit: usize) -> Vec<String> {
+    let texts = &without_private_text(texts);
     let mut terms = technical_terms(texts, limit);
     let mut seen: HashSet<String> = terms.iter().map(|term| term.to_ascii_lowercase()).collect();
     let mut counts: HashMap<&str, usize> = HashMap::new();
@@ -104,14 +108,14 @@ fn technical_terms(texts: &[String], limit: usize) -> Vec<String> {
     terms
 }
 
-/// Tokens of `text` outside links and email addresses. All ASCII.
+/// All ASCII.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
-    PRIVATE_TEXT.split(text).flat_map(|outside| TOKEN.find_iter(outside).map(|token| token.as_str()))
+    TOKEN.find_iter(text).map(|token| token.as_str())
 }
 
 /// Spelled like code or a product: all caps, letters with digits or separators, or camelCase.
 fn is_technical(token: &str) -> bool {
-    if !(2..=64).contains(&token.len()) || is_stopword(token) || looks_private(token) {
+    if !(2..=64).contains(&token.len()) || is_stopword(token) {
         return false;
     }
     let has_letter = token.bytes().any(|b| b.is_ascii_alphabetic());
@@ -128,7 +132,6 @@ fn is_name(token: &str) -> bool {
         && token.starts_with(|c: char| c.is_ascii_uppercase())
         && token.bytes().any(|b| b.is_ascii_lowercase())
         && !is_stopword(token)
-        && !looks_private(token)
 }
 
 fn is_stopword(token: &str) -> bool {

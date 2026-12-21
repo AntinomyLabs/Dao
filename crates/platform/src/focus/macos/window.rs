@@ -1,12 +1,14 @@
 //! Text of the focused window, for the spelling pass and the "front window" opt-in.
 //! Ported from `AXWindowTextReader`: one batched round trip per element.
 
+use std::thread;
 use std::time::{Duration, Instant};
 
 use super::super::walk::{Limits, Node, collect_texts};
 use super::super::{FocusTarget, WindowRead};
 use super::ax::{self, Element, attr, role};
 use super::text::visible_text;
+use super::web_content;
 
 /// Elements whose text is worth reading.
 const TEXT_ROLES: [&str; 6] = ["AXStaticText", "AXTextArea", "AXTextField", "AXHeading", "AXLink", "AXCell"];
@@ -18,9 +20,29 @@ const BATCH: [&str; 6] =
     [attr::ROLE, attr::SUBROLE, attr::TITLE, attr::DESCRIPTION, attr::NUMBER_OF_CHARACTERS, attr::CHILDREN];
 /// No call waits less than this, even at the very end of the budget.
 const MIN_CALL_TIMEOUT: Duration = Duration::from_millis(10);
+/// Between two reads of a window that is still being built.
+const AGAIN_AFTER: Duration = Duration::from_millis(250);
 
-pub(super) fn read(target: &FocusTarget) -> WindowRead {
-    super::web_content::wait_for_window(target.pid);
+/// Reads the window; one still being built again and again, until it stops growing or nobody is
+/// waiting any more. The last read has the most in it.
+pub(super) fn read(target: &FocusTarget, keep_waiting: &dyn Fn() -> bool) -> WindowRead {
+    let mut last = read_once(target);
+    while web_content::is_growing(target.pid) && keep_waiting() {
+        thread::sleep(AGAIN_AFTER);
+        if !keep_waiting() && !last.texts.is_empty() {
+            break; // good enough, and wanted now
+        }
+        let next = read_once(target);
+        let settled = !next.texts.is_empty() && next.visited <= last.visited;
+        last = next;
+        if settled {
+            break;
+        }
+    }
+    last
+}
+
+fn read_once(target: &FocusTarget) -> WindowRead {
     let Some(window) = window_of(target) else {
         return WindowRead::default();
     };

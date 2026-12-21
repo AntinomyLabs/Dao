@@ -3,6 +3,8 @@
 import { CircleCheck, CircleX } from 'lucide-react';
 import { useState } from 'react';
 import type { CheckResult } from '../../../shared/api';
+import { messageStrings, reason } from '../../../shared/messages';
+import { useLang, useT } from '../../i18n';
 
 export function useCheck(check: () => Promise<CheckResult>) {
   const [checking, setChecking] = useState(false);
@@ -14,7 +16,7 @@ export function useCheck(check: () => Promise<CheckResult>) {
     try {
       setResult(await check());
     } catch (error) {
-      setResult({ ok: false, message: String(error) });
+      setResult({ ok: false, message: String(error), why: null });
     } finally {
       setChecking(false);
     }
@@ -24,10 +26,13 @@ export function useCheck(check: () => Promise<CheckResult>) {
 }
 
 export function CheckLine({ result }: { result: CheckResult }) {
+  const t = useT();
+  const words = messageStrings(useLang());
+  const text = result.why ? reason(result.why, words) : result.message;
   return (
     <span className={result.ok ? 'check-line ok' : 'check-line bad'} role="status">
       {result.ok ? <CircleCheck /> : <CircleX />}
-      {result.message}
+      {text || t.keys.works}
     </span>
   );
 }

@@ -76,7 +76,9 @@ export function startField(box: HTMLElement): () => void {
     pointer.strength += ((now - pointer.at < POINTER_LINGER ? 1 : 0) - pointer.strength) * (1 - Math.exp(-dt * 4));
     if (finalWave >= 0) finalWave = finalWave > 1.3 ? -1 : finalWave + dt;
 
-    const busy = !settled || phase !== 'idle' || finalWave >= 0 || pointer.strength > 0.01;
+    // A dictation goes into another app: once the wall has taken its look, it rests with the rest
+    // of a window that is not in front.
+    const busy = !settled || finalWave >= 0 || pointer.strength > 0.01;
     const ambient = !still && document.visibilityState === 'visible' && document.hasFocus();
     if (busy || now - lastDrawn >= AMBIENT_FRAME_MS) {
       if (!still) {

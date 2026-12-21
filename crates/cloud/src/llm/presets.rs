@@ -3,7 +3,7 @@
 
 use serde::Serialize;
 
-use super::codec::{Codec, OpenAi, OpenRouter};
+use super::codec::{Codec, OpenAi, OpenAiItself, OpenRouter};
 use crate::catalog::Family;
 
 /// A language model service.
@@ -98,7 +98,7 @@ pub static PROVIDERS: [Provider; 7] = [
         note: "Stable OpenAI models.",
         needs_key: true,
         extra_fields: "",
-        codec: &OpenAi,
+        codec: &OpenAiItself,
     },
     Provider {
         id: "deepseek",

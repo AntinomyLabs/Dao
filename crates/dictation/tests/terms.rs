@@ -48,12 +48,23 @@ fn focused_terms_are_capped_and_kept_once() {
 }
 
 #[test]
+fn no_part_of_a_secret_becomes_a_hint() {
+    let screen = strings(&[
+        "export OPENAI_KEY=sk-FAKE0fake DB_PASSWORD=Hunter2!Fake",
+        "AKIAFAKE0FAKE1FAKE2F github_pat_11FAKE0fake_FAKE1fake vck_FAKE0fake1FAKE2 acme.feishu.cn/docx/AbCd",
+        "Restart Redis",
+    ]);
+    assert_eq!(window_terms(&screen, WINDOW_TERM_LIMIT), ["Restart", "Redis"]);
+    assert_eq!(focused_terms(&screen), Vec::<String>::new());
+}
+
+#[test]
 fn private_text_is_redacted() {
     assert_eq!(
         redact_private_text("mail dev@example.com or see https://x.dev/p and www.example.com, key sk-abc123."),
-        "mail [redacted] or see [redacted] and [redacted] key [redacted]"
+        "mail [redacted] or see [redacted] and [redacted], key [redacted]."
     );
-    assert_eq!(redact_private_text("my password is hunter2"), "my [redacted] is hunter2");
+    assert_eq!(redact_private_text("my password is hunter2"), "my [redacted]");
     assert_eq!(redact_private_text("nothing to hide"), "nothing to hide");
 }
 

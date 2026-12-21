@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { clearHistory, deleteHistoryItem, getHistory, on, type HistoryItem } from '../../../shared/api';
-import { lastDictation } from '../../state/dictation';
+import { lastDictation, readLastDictation } from '../../state/dictation';
 import { notifyError } from '../../state/notices';
 import { getSetting } from '../../state/settings';
 
@@ -17,7 +17,10 @@ export function useHistory() {
     let open = true;
     getHistory().then((list) => open && setItems(list), notifyError);
     const stop = on('dictation-done', (item) => {
-      if (getSetting('saveHistory')) setItems((list) => list && put(list, item));
+      setItems((list) => {
+        const isHere = list?.some((other) => other.id === item.id);
+        return list && (isHere || getSetting('saveHistory')) ? put(list, item) : list;
+      });
     });
     return () => {
       open = false;
@@ -30,7 +33,7 @@ export function useHistory() {
     try {
       await deleteHistoryItem(id);
       setItems((list) => list && list.filter((item) => item.id !== id));
-      if (lastDictation.get()?.id === id) lastDictation.set(null);
+      if (lastDictation.get()?.id === id) await readLastDictation();
     } catch (error) {
       notifyError(error);
     }

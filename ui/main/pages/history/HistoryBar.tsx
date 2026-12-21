@@ -3,8 +3,7 @@ import { Button } from '../../components/Button';
 import { Choice } from '../../components/Choice';
 import { ConfirmButton } from '../../components/ConfirmButton';
 import { useT } from '../../i18n';
-import { go } from '../../state/navigation';
-import { useSetting } from '../../state/settings';
+import { setSetting, useSetting } from '../../state/settings';
 import type { Filter } from './filter';
 
 interface Props {
@@ -26,7 +25,7 @@ export function HistoryBar({ count, query, onQuery, filter, onFilter, onClear }:
         <div className="banner history-off" role="status">
           <Info />
           <p>{t.history.off}</p>
-          <Button small label={t.history.turnOn} onClick={() => go('settings', 'general')} />
+          <Button small label={t.history.turnOn} onClick={() => setSetting('saveHistory', true)} />
         </div>
       )}
       {count > 0 && (

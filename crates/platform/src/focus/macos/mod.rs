@@ -42,8 +42,16 @@ pub(super) fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(
     text::around_cursor(target.handle.element.as_ref()?, reach)
 }
 
-pub(super) fn read_window(target: &FocusTarget) -> WindowRead {
-    window::read(target)
+pub(super) fn read_window(target: &FocusTarget, keep_waiting: &dyn Fn() -> bool) -> WindowRead {
+    window::read(target, keep_waiting)
+}
+
+pub(super) fn prepare(apps: Vec<String>) {
+    web_content::prepare(apps);
+}
+
+pub(super) fn slow_apps() -> Vec<String> {
+    web_content::apps()
 }
 
 pub(super) fn is_editable(target: &FocusTarget) -> bool {

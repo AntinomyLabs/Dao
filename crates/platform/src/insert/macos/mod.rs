@@ -36,7 +36,7 @@ pub(super) fn activate(target: &FocusTarget) {
 pub(super) fn refocus(target: &FocusTarget) {
     if let Some(element) = &target.handle.element {
         // Editors that ignore this still have keyboard focus in the field; the paste follows.
-        element.set_bool(attr::FOCUSED, true);
+        element.set_flag(attr::FOCUSED, true);
     }
 }
 

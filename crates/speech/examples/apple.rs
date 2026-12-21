@@ -23,7 +23,7 @@ fn main() {
 
     let audio = Audio::new(read_wav(&std::fs::read(&path).expect("readable file")));
     let hints = ["PostgreSQL".to_owned(), "Tauri".to_owned()];
-    let request = RecognitionRequest { language, hints: &hints, app_name: None };
+    let request = RecognitionRequest { language, hints: &hints, app_name: None, is_wanted: &|| true };
     for round in 1..=2 {
         let started = Instant::now();
         let text = AppleRecognizer.recognize(&audio, &request);

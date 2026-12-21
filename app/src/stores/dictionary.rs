@@ -25,7 +25,7 @@ pub struct Dictionary {
 impl Dictionary {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("dictionary.json");
-        let terms = files::read_json(&path).unwrap_or_default();
+        let terms = files::read_json(&path).ok().flatten().unwrap_or_default();
         Self { path, terms }
     }
 

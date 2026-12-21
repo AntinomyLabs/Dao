@@ -2,7 +2,7 @@
 // (`npx vite`). It answers every command in api.ts and plays a whole dictation, so each page
 // and the capsule can be looked at without building the app.
 
-import type { CapsuleMessage, DictationState, HistoryItem, KeyName, ModelList, Phase, PermissionKind, Settings } from './api';
+import type { CapsuleMessage, DictationState, HistoryItem, KeyName, ModelList, Phase, PermissionKind, Settings, Why } from './api';
 import * as data from './mock-data';
 import * as lists from './mock-models';
 
@@ -129,9 +129,12 @@ async function download(id: string) {
   const model = models.find((m) => m.id === id);
   if (!model) return;
   const total = model.sizeMb * 1_000_000;
+  // `?badnet`: the connection breaks on the way
+  const breaks = location.search.includes('badnet');
   for (let received = 0; received < total; received += total / 40) {
     emit('model-download', { id, received, total, done: false, error: null });
     await wait(80);
+    if (breaks && received > total / 4) return emit('model-download', { id, received: 0, total, done: true, error: offline });
   }
   model.installed = true;
   emit('model-download', { id, received: total, total, done: true, error: null });
@@ -141,19 +144,21 @@ async function download(id: string) {
 
 // each list was read three hours ago, until Refresh reads it again
 const readAt = new Map<string, number>();
-const noList = (error: string | null): ModelList => ({ suggested: [], models: [], fetchedAt: null, error });
+const noList = (error: Why | null): ModelList => ({ suggested: [], models: [], fetchedAt: null, error });
+const noKey: Why = { cause: 'noKey', detail: 'noKey' };
+const offline: Why = { cause: 'network', detail: 'network error' };
 
 function kept(name: string, list: ModelList, refresh: boolean): ModelList {
   if (refresh || !readAt.has(name)) readAt.set(name, Math.floor(Date.now() / 1000) - (refresh ? 0 : 3 * 3600));
   // `?listfail`: the service cannot be reached, so the last list read is shown
-  const error = location.search.includes('listfail') ? 'network error' : null;
+  const error = location.search.includes('listfail') ? offline : null;
   return { ...list, fetchedAt: readAt.get(name)!, error };
 }
 
 function modelList(listFor: string, refresh: boolean): ModelList {
   if (listFor === 'recognition') {
     if (settings.recognition === 'openrouter') return kept('speech openrouter', lists.openRouterSpeech, refresh);
-    if (settings.recognition === 'openai') return keys.openai ? kept('speech openai', lists.openAiSpeech, refresh) : noList('noKey');
+    if (settings.recognition === 'openai') return keys.openai ? kept('speech openai', lists.openAiSpeech, refresh) : noList(noKey);
     return noList(null);
   }
   const provider = settings.llmProvider;
@@ -164,11 +169,11 @@ function modelList(listFor: string, refresh: boolean): ModelList {
       return kept('llm vercel', lists.vercelLanguage, refresh);
     // `?ollamaoff`: Ollama is not running
     case 'local':
-      return location.search.includes('ollamaoff') ? noList('network error') : kept('llm local', lists.ollama, refresh);
+      return location.search.includes('ollamaoff') ? noList(offline) : kept('llm local', lists.ollama, refresh);
     case 'custom':
-      return noList(settings.llmBaseUrl ? 'HTTP 404' : 'the address must start with https:// (http:// only on this network)');
+      return noList({ cause: 'other', detail: settings.llmBaseUrl ? 'HTTP 404' : 'the address must start with https:// (http:// only on this network)' });
     default:
-      return llmKey() ? kept(`llm ${provider}`, lists.keyedLanguage[provider], refresh) : noList('noKey');
+      return llmKey() ? kept(`llm ${provider}`, lists.keyedLanguage[provider], refresh) : noList(noKey);
   }
 }
 
@@ -178,21 +183,25 @@ const commands: Record<string, (args: Args) => unknown> = {
   get_settings: () => settings,
   update_settings: ({ patch }) => updateSettings(patch as Partial<Settings>),
 
-  get_key_status: () => ({ ...keys }),
+  get_key_status: () => ({
+    openai: keys.openai ? 'own' : 'none',
+    openrouter: keys.openrouter ? 'own' : 'none',
+    llm: keys.llm ? 'own' : llmKey() ? 'shared' : 'none',
+  }),
   set_key: ({ name, value }) => {
     keys[name as KeyName] = value !== '';
   },
   check_language_model: async () => {
     await wait(700);
-    return llmKey() ? { ok: true, message: `${settings.llmModel} answered in 0.6 s.` } : { ok: false, message: 'No key saved.' };
+    return llmKey() ? { ok: true, message: '我想用配森解析杰森文件 → 我想用 Python 解析 JSON 文件。', why: null } : { ok: false, message: '', why: noKey };
   },
   check_recognition_key: async ({ provider }) => {
     if (provider === 'apple') {
       await wait(1200);
-      return { ok: true, message: "Apple's recognizer is ready" };
+      return { ok: true, message: '', why: null };
     }
     await wait(600);
-    return keys[provider as KeyName] ? { ok: true, message: 'The key works.' } : { ok: false, message: 'No key saved.' };
+    return keys[provider as KeyName] ? { ok: true, message: '', why: null } : { ok: false, message: '', why: noKey };
   },
 
   get_permissions: () => ({ ...permissions }),
@@ -261,6 +270,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (location.search.includes('badkey')) throw 'needsModifier';
     return recorded++ === 0 ? 'rightCmd' : 'Shift+Cmd+Space';
   },
+  stop_recording_hotkey: () => {},
   get_default_prompt: () => data.defaultPrompt,
   list_llm_providers: () => data.llmServices,
   list_online_models: async ({ listFor, refresh }) => {
@@ -268,6 +278,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     return modelList(String(listFor), refresh === true);
   },
 
+  get_dictation_state: () => ({ phase, message: null }),
+  cancel_download: () => {},
   toggle_dictation: () => (phase === 'idle' ? startRecording() : finish()),
   finish_dictation: () => finish(),
   cancel_dictation: () => {

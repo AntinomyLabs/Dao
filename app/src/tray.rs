@@ -12,7 +12,8 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::state::AppState;
 use crate::windows;
 
-/// The interface language, chosen in the main window (`UiLang` in ui/shared/lang.ts).
+/// The interface language (`UiLang` in ui/shared/lang.ts). The capsule's page tells it, being the
+/// one that is always there.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Language {

@@ -53,6 +53,19 @@ fn encode(audio: &Audio, takes_flac: bool) -> Encoded {
     }
 }
 
+/// What the services take at most; OpenRouter passes larger ones on to OpenAI and Groq only.
+const LARGEST_UPLOAD: usize = 25 * 1024 * 1024;
+
+/// Refuses a recording the service would refuse, before minutes go into uploading it. A model on
+/// this computer has no such limit, and History keeps the recording for it.
+fn check_size(recording: &Encoded) -> Result<(), RecognitionError> {
+    let size = recording.bytes.len();
+    if size <= LARGEST_UPLOAD {
+        return Ok(());
+    }
+    Err(RecognitionError::Setup(format!("too long for this service ({} MB)", size / 1024 / 1024)))
+}
+
 fn too_short(audio: &Audio) -> bool {
     audio.seconds() < MIN_SECONDS
 }
@@ -85,6 +98,13 @@ mod tests {
     fn accidental_taps_are_too_short_to_send() {
         assert!(too_short(&Audio::new(vec![0.0; 1_600])));
         assert!(!too_short(&Audio::new(vec![0.0; 16_000])));
+    }
+
+    #[test]
+    fn a_recording_the_service_would_refuse_is_not_sent() {
+        let of = |bytes: usize| check_size(&Encoded { bytes: vec![0; bytes], format: "flac" });
+        assert!(of(LARGEST_UPLOAD).is_ok());
+        assert_eq!(of(LARGEST_UPLOAD + 1).unwrap_err().to_string(), "too long for this service (25 MB)");
     }
 
     #[test]

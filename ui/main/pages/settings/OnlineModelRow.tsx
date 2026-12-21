@@ -1,4 +1,5 @@
 import type { ModelList } from '../../../shared/api';
+import { messageStrings, reason } from '../../../shared/messages';
 import { Button } from '../../components/Button';
 import { Row } from '../../components/Row';
 import { useLang, useT } from '../../i18n';
@@ -56,7 +57,7 @@ function ListStatus({ list, loading, refresh }: { list: ModelList | null; loadin
   const lang = useLang();
   const now = useNow();
   if (!list) return loading ? <span className="list-status">{t.picker.reading}</span> : null;
-  if (list.error === 'noKey') return <span className="list-status">{t.picker.noKey}</span>;
+  if (list.error?.cause === 'noKey') return <span className="list-status">{t.picker.noKey}</span>;
 
   if (!list.error && list.fetchedAt === null) return null;
 
@@ -64,7 +65,7 @@ function ListStatus({ list, loading, refresh }: { list: ModelList | null; loadin
   const at = (list.fetchedAt ?? 0) * 1000;
   const ago = timeAgo(at, lang, Math.max(now, at));
   let text = t.picker.updated(ago);
-  if (list.error) text = t.picker.failed(list.error, list.models.length > 0 ? ago : null);
+  if (list.error) text = t.picker.failed(reason(list.error, messageStrings(lang)), list.models.length > 0 ? ago : null);
   else if (now - at < 60_000) text = t.picker.justNow;
 
   return (

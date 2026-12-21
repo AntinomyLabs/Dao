@@ -10,7 +10,8 @@ use cloud::catalog::{self, Catalog};
 use serde::{Deserialize, Serialize};
 
 use crate::files;
-use crate::keys::{self, KeyName};
+use crate::keys::KeyName;
+use crate::session::Why;
 use crate::settings::{RecognitionProvider, Settings};
 
 /// A list younger than this is shown without asking the service again.
@@ -35,7 +36,7 @@ pub struct ModelList {
     /// When the list was read, in seconds since 1970; none when there is no list.
     fetched_at: Option<u64>,
     /// Why the service could not be asked; the list, if any, is then an older one.
-    error: Option<String>,
+    error: Option<Why>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -52,7 +53,7 @@ pub struct Catalogs {
 impl Catalogs {
     pub fn load(cache_dir: &Path) -> Self {
         let path = cache_dir.join("model-lists.json");
-        let kept = files::read_json(&path).unwrap_or_default();
+        let kept = files::read_json(&path).ok().flatten().unwrap_or_default();
         Self { path, kept: Mutex::new(kept) }
     }
 
@@ -84,7 +85,7 @@ impl Catalogs {
                 log::info!("model list for {name} not read: {error}");
                 let (fetched_at, catalog) =
                     kept.map_or((None, Catalog::default()), |(at, catalog)| (Some(at), catalog));
-                ModelList { catalog, fetched_at, error: Some(error) }
+                ModelList { catalog, fetched_at, error: Some(Why::of(&error)) }
             }
         }
     }
@@ -98,7 +99,7 @@ fn source(settings: &Settings, list_for: ListFor) -> Option<(String, Read)> {
         ListFor::LanguageModel => {
             let provider = settings.llm_service();
             let base_url = settings.llm_base_url.trim().to_owned();
-            let key = settings.llm_key();
+            let key = settings.llm_key().unwrap_or_default();
             let name = format!("llm {} {base_url}", provider.id);
             Some((name, Box::new(move || catalog::language_models(provider, &base_url, &key))))
         }
@@ -107,7 +108,7 @@ fn source(settings: &Settings, list_for: ListFor) -> Option<(String, Read)> {
                 Some(("speech openrouter".into(), Box::new(catalog::openrouter_speech_models)))
             }
             RecognitionProvider::Openai => {
-                let key = keys::get(KeyName::Openai);
+                let key = settings.key(KeyName::Openai).unwrap_or_default();
                 Some(("speech openai".into(), Box::new(move || catalog::openai_speech_models(&key))))
             }
             RecognitionProvider::Local | RecognitionProvider::Apple => None,

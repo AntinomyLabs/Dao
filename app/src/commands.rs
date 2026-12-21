@@ -3,6 +3,7 @@
 //! windows never freeze.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -10,7 +11,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Manager, State};
 
 use crate::keys::{self, KeyName};
-use crate::session::Take;
+use crate::session::{Take, Why};
 use crate::settings::{RecognitionProvider, Settings};
 use crate::state::AppState;
 use crate::stores::{HistoryItem, Suggestion, Term};
@@ -19,17 +20,21 @@ use platform::permissions::PermissionKind;
 
 type Result<T> = std::result::Result<T, String>;
 
+/// Field names match `CheckResult` in ui/shared/api.ts.
 #[derive(Serialize)]
 pub struct CheckResult {
     ok: bool,
+    /// What came back, when there is something to show besides that it works.
     message: String,
+    /// Why it does not work.
+    why: Option<Why>,
 }
 
 impl From<std::result::Result<String, String>> for CheckResult {
     fn from(result: std::result::Result<String, String>) -> Self {
         match result {
-            Ok(message) => Self { ok: true, message },
-            Err(message) => Self { ok: false, message },
+            Ok(message) => Self { ok: true, message, why: None },
+            Err(reason) => Self { ok: false, message: String::new(), why: Some(Why::of(&reason)) },
         }
     }
 }
@@ -61,32 +66,53 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value)
     }
     let recognizer_changed = (after.recognition, &after.local_model, after.language)
         != (before.recognition, &before.local_model, before.language);
-    if recognizer_changed && matches!(after.recognition, RecognitionProvider::Local | RecognitionProvider::Apple) {
+    if recognizer_changed {
         let app = app.clone();
         std::thread::spawn(move || {
             let state = app.state::<AppState>();
+            state.recognizers.forget_unused(&state.settings());
             state.recognizers.preload(&state.settings(), &state.dirs.models);
         });
     }
     Ok(after)
 }
 
-/// Whether each place has a key to use: its own, or the other OpenRouter one (see
-/// `Settings::openrouter_key` and `Settings::llm_key`).
+/// Which key a place uses: its own, or the other OpenRouter one (see `Settings::openrouter_key`
+/// and `Settings::llm_key`). Matches `KeyStatus` in ui/shared/api.ts.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KeyStatus {
+    Own,
+    Shared,
+    None,
+}
+
+/// Like every use of the keychain off the main thread: the system may ask the user first.
 #[tauri::command]
-pub fn get_key_status(state: State<'_, AppState>) -> HashMap<KeyName, bool> {
-    let settings = state.settings();
+pub async fn get_key_status(app: AppHandle) -> Result<HashMap<KeyName, KeyStatus>> {
+    let settings = app.state::<AppState>().settings();
+    blocking(move || Ok(key_status(&settings))).await
+}
+
+fn key_status(settings: &Settings) -> HashMap<KeyName, KeyStatus> {
     let usable = |name| match name {
         KeyName::Openrouter => settings.openrouter_key(),
         KeyName::Llm => settings.llm_key(),
-        KeyName::Openai => keys::get(name),
+        KeyName::Openai => settings.key(name),
     };
-    KeyName::ALL.into_iter().map(|name| (name, !usable(name).is_empty())).collect()
+    let missing = |key: Result<String>| key.unwrap_or_default().is_empty();
+    let status = |name| match (missing(settings.key(name)), missing(usable(name))) {
+        (false, _) => KeyStatus::Own,
+        (true, false) => KeyStatus::Shared,
+        (true, true) => KeyStatus::None,
+    };
+    KeyName::ALL.into_iter().map(|name| (name, status(name))).collect()
 }
 
 #[tauri::command]
-pub fn set_key(name: KeyName, value: String) -> Result<()> {
-    keys::set(name, &value)
+pub async fn set_key(app: AppHandle, name: KeyName, value: String) -> Result<()> {
+    let provider = app.state::<AppState>().settings().llm_provider;
+    blocking(move || keys::set(name, &provider, &value)).await
 }
 
 #[tauri::command]
@@ -99,19 +125,36 @@ pub async fn check_language_model(app: AppHandle) -> CheckResult {
 const RECORD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// Listens for the next hotkey the user presses and returns it as the settings write it, or
-/// `None` when they pressed Escape or nothing. Refuses one that would get in the way of typing
-/// with the reason's name (see `platform::hotkey::Unusable`). Does not save it.
+/// `None` when they pressed Escape or nothing, or `stop_recording_hotkey` was called. Refuses one
+/// that would get in the way of typing with the reason's name (see `platform::hotkey::Unusable`),
+/// and "permission" when keys cannot be heard yet. Does not save it.
 #[tauri::command]
 pub async fn record_hotkey(app: AppHandle) -> Result<Option<String>> {
     // the current hotkey must not start a dictation while the new one is pressed
     app.state::<AppState>().set_hotkey_listener(None);
-    let recorded = blocking(|| platform::hotkey::record(RECORD_TIMEOUT).map_err(|e| e.to_string())).await;
-    hotkey::listen(&app);
+    RECORDING_HOTKEY.store(true, Ordering::Relaxed);
+    let recorded = blocking(|| {
+        let recorded = platform::hotkey::record(RECORD_TIMEOUT, || RECORDING_HOTKEY.load(Ordering::Relaxed));
+        recorded.map_err(|error| match error {
+            platform::PlatformError::PermissionMissing(_) => "permission".into(),
+            error => error.to_string(),
+        })
+    })
+    .await;
+    let _ = hotkey::start(&app); // if it cannot, the answer above says why
     match recorded? {
         Some(hotkey) => hotkey.check().map(|()| Some(hotkey.to_string())).map_err(|why| why.to_string()),
         None => Ok(None),
     }
 }
+
+/// The user went elsewhere: the next keys they press are not meant for the setting.
+#[tauri::command]
+pub fn stop_recording_hotkey() {
+    RECORDING_HOTKEY.store(false, Ordering::Relaxed);
+}
+
+static RECORDING_HOTKEY: AtomicBool = AtomicBool::new(false);
 
 /// The built-in cleanup prompt, to show and to go back to.
 #[tauri::command]
@@ -135,6 +178,10 @@ pub fn get_permissions() -> crate::permissions::Permissions {
 #[tauri::command]
 pub fn request_permission(app: AppHandle, kind: PermissionKind) {
     platform::permissions::request(kind);
+    // Where the system has nothing to ask with (Linux device access), say how to do it.
+    if let Some(hint) = platform::permissions::hint(kind) {
+        crate::events::error(&app, None, hint);
+    }
     // The answer comes later, often from System Settings: the watch reports it and starts the hotkey.
     crate::permissions::watch(&app);
 }
@@ -223,9 +270,15 @@ pub fn download_model(app: AppHandle, id: String) -> Result<()> {
     models::download(&app, &id)
 }
 
+/// May wait for a model that is just being loaded.
 #[tauri::command]
-pub fn delete_model(state: State<'_, AppState>, id: String) -> Result<()> {
-    models::delete(&state, &id)
+pub async fn delete_model(app: AppHandle, id: String) -> Result<()> {
+    blocking(move || models::delete(&app.state::<AppState>(), &id)).await
+}
+
+#[tauri::command]
+pub fn cancel_download(app: AppHandle, id: String) {
+    models::cancel_download(&app, &id);
 }
 
 #[tauri::command]
@@ -233,12 +286,16 @@ pub async fn list_input_devices() -> Vec<String> {
     spawn_blocking(speech::input_devices).await.unwrap_or_default()
 }
 
+/// Field names match `AppInfo` in ui/shared/api.ts.
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     version: String,
     platform: &'static str,
     /// The system's own recognizer is there (macOS 26 and later).
     apple_speech: bool,
+    /// Files that could not be read at launch and were set aside.
+    damaged: Vec<String>,
 }
 
 #[tauri::command]
@@ -250,7 +307,12 @@ pub fn get_app_info(app: AppHandle) -> AppInfo {
     } else {
         "linux"
     };
-    AppInfo { version: app.package_info().version.to_string(), platform, apple_speech: speech::apple::available() }
+    AppInfo {
+        version: app.package_info().version.to_string(),
+        platform,
+        apple_speech: speech::apple::available(),
+        damaged: crate::files::damaged(),
+    }
 }
 
 /// The language model services, with their suggested models and notes.
@@ -272,6 +334,13 @@ pub async fn list_online_models(
 }
 
 // ---------- dictation ----------
+
+/// How things stand, for a page that has just started to listen for 'dictation-state' events.
+#[tauri::command]
+pub fn get_dictation_state(state: State<'_, AppState>) -> Value {
+    let (phase, message) = state.dictations.state();
+    serde_json::json!({ "phase": phase, "message": message })
+}
 
 #[tauri::command]
 pub fn toggle_dictation(state: State<'_, AppState>) {

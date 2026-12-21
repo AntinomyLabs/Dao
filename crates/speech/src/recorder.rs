@@ -1,9 +1,11 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::level::meter_level;
@@ -11,12 +13,17 @@ use crate::{Audio, devices, resample};
 
 /// How often the level meter is updated: about 30 times a second.
 const LEVEL_INTERVAL: Duration = Duration::from_millis(33);
-/// How often the recording thread empties the ring buffer.
-const DRAIN_INTERVAL: Duration = Duration::from_millis(10);
+/// How often the recording thread empties the ring buffer: once per level. Stopping does not wait
+/// for it.
+const DRAIN_INTERVAL: Duration = Duration::from_millis(33);
 /// Ring buffer length in seconds at the device rate: far more than one drain interval.
 const RING_SECONDS: usize = 2;
 /// Room reserved up front so a normal dictation never reallocates.
 const RESERVED_SECONDS: usize = 30;
+/// After the microphone went away: how often to try for another.
+const REOPEN_EVERY: Duration = Duration::from_millis(300);
+/// Without one for longer than this, words are missing and the user should know.
+const NOTICEABLE_GAP: Duration = Duration::from_secs(1);
 
 #[derive(Debug, thiserror::Error)]
 pub enum RecordError {
@@ -30,7 +37,8 @@ pub enum RecordError {
 ///
 /// The device runs on a thread of its own. The audio callback only mixes to mono and copies
 /// into a lock-free ring buffer; that thread drains the buffer, keeps the recording and reports
-/// the level. Dropping a `Recorder` without [`finish`](Self::finish) cancels it.
+/// the level. When the microphone goes away meanwhile (headphones put in their case), it goes on
+/// with the one there is then. Dropping a `Recorder` without [`finish`](Self::finish) cancels it.
 pub struct Recorder {
     stop: mpsc::Sender<Stop>,
     thread: JoinHandle<Captured>,
@@ -41,10 +49,18 @@ enum Stop {
     Cancel,
 }
 
+/// What a finished recording holds.
+pub struct Recorded {
+    pub audio: Audio,
+    /// There was no microphone for a while, so something may be missing.
+    pub has_gap: bool,
+}
+
+/// Each stretch from one microphone, at that microphone's rate.
 #[derive(Default)]
 struct Captured {
-    samples: Vec<f32>,
-    rate: u32,
+    stretches: Vec<(Vec<f32>, u32)>,
+    has_gap: bool,
 }
 
 impl Recorder {
@@ -66,10 +82,13 @@ impl Recorder {
     }
 
     /// Stops and returns the recording at the recognition rate.
-    pub fn finish(self) -> Audio {
+    pub fn finish(self) -> Recorded {
         let _ = self.stop.send(Stop::Finish);
-        let captured = self.thread.join().unwrap_or_default();
-        Audio::new(resample::to_recognition_rate(captured.samples, captured.rate))
+        let Captured { stretches, has_gap } = self.thread.join().unwrap_or_default();
+        let mut stretches = stretches.into_iter().map(|(samples, rate)| resample::to_recognition_rate(samples, rate));
+        let mut samples = stretches.next().unwrap_or_default();
+        stretches.for_each(|more| samples.extend(more));
+        Recorded { audio: Audio::new(samples), has_gap }
     }
 
     /// Stops and throws the recording away. Does not wait for the device to close.
@@ -85,36 +104,99 @@ fn record(
     stop: &Receiver<Stop>,
     mut on_level: impl FnMut(f32),
 ) -> Captured {
-    let (stream, mut consumer, rate) = match open(device) {
+    let mut microphone = match Microphone::open(device) {
         Ok(opened) => {
             let _ = ready.send(Ok(()));
-            opened
+            Some(opened)
         }
         Err(error) => {
             let _ = ready.send(Err(error));
             return Captured::default();
         }
     };
-    let mut samples = Vec::with_capacity(rate as usize * RESERVED_SECONDS);
-    let mut metered = 0;
+    let mut captured = Captured::default();
+    let mut lost_at = Instant::now();
+    let mut tried_at = lost_at;
     let mut last_level = Instant::now();
     loop {
         match stop.recv_timeout(DRAIN_INTERVAL) {
             Ok(Stop::Finish) => {
-                drop(stream);
-                drain(&mut consumer, &mut samples);
-                return Captured { samples, rate };
+                match microphone {
+                    Some(microphone) => captured.stretches.push(microphone.finish()),
+                    None => captured.has_gap |= lost_at.elapsed() > NOTICEABLE_GAP,
+                }
+                return captured;
             }
             // A dropped Recorder disconnects the channel: treat it as a cancel.
             Ok(Stop::Cancel) | Err(RecvTimeoutError::Disconnected) => return Captured::default(),
             Err(RecvTimeoutError::Timeout) => {}
         }
-        drain(&mut consumer, &mut samples);
+        if let Some(gone) = microphone.take_if(|microphone| microphone.is_gone()) {
+            log::warn!("the microphone went away while recording");
+            captured.stretches.push(gone.finish());
+            lost_at = Instant::now();
+            tried_at = lost_at - REOPEN_EVERY;
+        }
+        let Some(microphone) = &mut microphone else {
+            if tried_at.elapsed() >= REOPEN_EVERY {
+                tried_at = Instant::now();
+                microphone = Microphone::open(device).ok();
+                if microphone.is_some() {
+                    log::info!("recording goes on after {} ms", lost_at.elapsed().as_millis());
+                    captured.has_gap |= lost_at.elapsed() > NOTICEABLE_GAP;
+                }
+            }
+            continue;
+        };
+        microphone.drain();
         if last_level.elapsed() >= LEVEL_INTERVAL {
-            on_level(meter_level(&samples[metered..]));
-            metered = samples.len();
+            on_level(microphone.level());
             last_level = Instant::now();
         }
+    }
+}
+
+/// An open device and what it has recorded so far.
+struct Microphone {
+    stream: cpal::Stream,
+    consumer: Consumer<f32>,
+    rate: u32,
+    samples: Vec<f32>,
+    /// How many of them the level was read from already.
+    metered: usize,
+    /// Set by the system's audio thread when the device is unplugged or changes its format.
+    gone: Arc<AtomicBool>,
+}
+
+impl Microphone {
+    fn open(device: Option<&str>) -> Result<Self, RecordError> {
+        let gone = Arc::new(AtomicBool::new(false));
+        let (stream, consumer, rate) = open(device, &gone)?;
+        let samples = Vec::with_capacity(rate as usize * RESERVED_SECONDS);
+        Ok(Self { stream, consumer, rate, samples, metered: 0, gone })
+    }
+
+    fn is_gone(&self) -> bool {
+        self.gone.load(Ordering::Relaxed)
+    }
+
+    fn drain(&mut self) {
+        drain(&mut self.consumer, &mut self.samples);
+    }
+
+    /// The loudness since it was last asked for.
+    fn level(&mut self) -> f32 {
+        let level = meter_level(&self.samples[self.metered..]);
+        self.metered = self.samples.len();
+        level
+    }
+
+    /// Closes the device; its samples and their rate.
+    fn finish(self) -> (Vec<f32>, u32) {
+        let Self { stream, mut consumer, rate, mut samples, .. } = self;
+        drop(stream);
+        drain(&mut consumer, &mut samples);
+        (samples, rate)
     }
 }
 
@@ -128,7 +210,7 @@ fn drain(consumer: &mut Consumer<f32>, samples: &mut Vec<f32>) {
     chunk.commit_all();
 }
 
-fn open(device: Option<&str>) -> Result<(cpal::Stream, Consumer<f32>, u32), RecordError> {
+fn open(device: Option<&str>, gone: &Arc<AtomicBool>) -> Result<(cpal::Stream, Consumer<f32>, u32), RecordError> {
     let device = devices::find_input(device).ok_or(RecordError::NoDevice)?;
     let supported = device.default_input_config().map_err(device_error)?;
     let rate = supported.sample_rate();
@@ -136,10 +218,10 @@ fn open(device: Option<&str>) -> Result<(cpal::Stream, Consumer<f32>, u32), Reco
     let config = supported.config();
     let (producer, consumer) = RingBuffer::new(rate as usize * RING_SECONDS);
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &config, channels, producer),
-        SampleFormat::I16 => build::<i16>(&device, &config, channels, producer),
-        SampleFormat::I32 => build::<i32>(&device, &config, channels, producer),
-        SampleFormat::U16 => build::<u16>(&device, &config, channels, producer),
+        SampleFormat::F32 => build::<f32>(&device, &config, channels, producer, gone),
+        SampleFormat::I16 => build::<i16>(&device, &config, channels, producer, gone),
+        SampleFormat::I32 => build::<i32>(&device, &config, channels, producer, gone),
+        SampleFormat::U16 => build::<u16>(&device, &config, channels, producer, gone),
         other => {
             return Err(RecordError::Device(format!("unsupported sample format {other}")));
         }
@@ -155,12 +237,14 @@ fn build<T>(
     config: &cpal::StreamConfig,
     channels: usize,
     mut producer: Producer<f32>,
+    gone: &Arc<AtomicBool>,
 ) -> Result<cpal::Stream, RecordError>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
     let scale = 1.0 / channels as f32;
+    let gone = Arc::clone(gone);
     device
         .build_input_stream(
             *config,
@@ -171,7 +255,12 @@ where
                     let _ = producer.push(mono);
                 }
             },
-            |error| log::warn!("microphone: {error}"),
+            move |error| {
+                log::warn!("microphone: {error}");
+                if matches!(error.kind(), ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated) {
+                    gone.store(true, Ordering::Relaxed);
+                }
+            },
             None,
         )
         .map_err(device_error)

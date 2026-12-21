@@ -32,7 +32,7 @@ pub struct Suggestions {
 impl Suggestions {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("suggestions.json");
-        let items = files::read_json(&path).unwrap_or_default();
+        let items = files::read_json(&path).ok().flatten().unwrap_or_default();
         Self { path, items }
     }
 
@@ -41,8 +41,9 @@ impl Suggestions {
         self.items.iter().rev().filter(|item| !item.dismissed).cloned().collect()
     }
 
-    /// Counts each correction, adding the new ones. Says whether a pending pair changed.
-    pub fn add(&mut self, found: &[Correction]) -> bool {
+    /// Counts each correction, adding the new ones. Says whether a pending pair changed. Without
+    /// `keep` (History is off) they are offered until 道 quits and never written down.
+    pub fn add(&mut self, found: &[Correction], keep: bool) -> bool {
         let mut changed = false;
         for correction in found {
             let same = |item: &Suggestion| {
@@ -67,7 +68,9 @@ impl Suggestions {
         }
         let extra = self.items.len().saturating_sub(LIMIT);
         self.items.drain(..extra);
-        self.save();
+        if keep {
+            self.save();
+        }
         changed
     }
 

@@ -6,8 +6,28 @@ use serde_json::{Value, json};
 use super::Codec;
 use crate::llm::{ChatRequest, Completion, Usage};
 
-/// OpenAI's chat completions format.
+/// OpenAI's chat completions format, as most services speak it.
 pub struct OpenAi;
+
+/// The same as OpenAI itself speaks it: its newer models refuse `max_tokens`, which the others
+/// still know the limit by.
+pub struct OpenAiItself;
+
+impl Codec for OpenAiItself {
+    fn body(&self, request: &ChatRequest<'_>) -> Value {
+        let mut body = OpenAi.body(request);
+        if let Some(fields) = body.as_object_mut()
+            && let Some(limit) = fields.remove("max_tokens")
+        {
+            fields.insert("max_completion_tokens".into(), limit);
+        }
+        body
+    }
+
+    fn completion(&self, body: &[u8]) -> Option<Completion> {
+        OpenAi.completion(body)
+    }
+}
 
 impl Codec for OpenAi {
     fn body(&self, request: &ChatRequest<'_>) -> Value {

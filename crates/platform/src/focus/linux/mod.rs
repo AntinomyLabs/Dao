@@ -52,8 +52,15 @@ pub(super) fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(
     text::around_cursor(&bus::connection()?, target.handle.element.as_ref()?, reach)
 }
 
-pub(super) fn read_window(target: &FocusTarget) -> WindowRead {
+pub(super) fn read_window(target: &FocusTarget, _keep_waiting: &dyn Fn() -> bool) -> WindowRead {
     window::read(target)
+}
+
+/// Windows are readable at once here.
+pub(super) fn prepare(_apps: Vec<String>) {}
+
+pub(super) fn slow_apps() -> Vec<String> {
+    Vec::new()
 }
 
 pub(super) fn is_editable(target: &FocusTarget) -> bool {

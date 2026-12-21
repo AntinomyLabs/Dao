@@ -1,7 +1,7 @@
 //! One recording and what was read when it began: all that is needed to turn it into text, and
 //! to do so again after a failure or an undone cancel.
 
-use speech::Audio;
+use speech::{Audio, Recorded};
 
 use super::capture::Capture;
 use crate::settings::Settings;
@@ -13,14 +13,17 @@ pub struct Take {
     /// When recording ended, Unix time in milliseconds.
     pub at: u64,
     pub audio: Audio,
+    /// The microphone went away for a while in the middle.
+    pub(super) has_gap: bool,
     pub(super) capture: Capture,
     /// False when retried from History: the text is shown there, not typed anywhere.
     pub(super) is_typed: bool,
 }
 
 impl Take {
-    pub(super) fn new(audio: Audio, capture: Capture) -> Self {
-        Self { id: uuid::Uuid::new_v4().to_string(), at: now_millis(), audio, capture, is_typed: true }
+    pub(super) fn new(recorded: Recorded, capture: Capture) -> Self {
+        let Recorded { audio, has_gap } = recorded;
+        Self { id: uuid::Uuid::new_v4().to_string(), at: now_millis(), audio, has_gap, capture, is_typed: true }
     }
 
     /// The app dictated into.
@@ -32,7 +35,7 @@ impl Take {
     /// on screen then is gone, so only the dictionary helps.
     pub fn from_history(item: &HistoryItem, audio: Audio, settings: &Settings, dictionary: &[String]) -> Self {
         let capture = Capture::of_app(item.app.as_deref(), settings, dictionary);
-        Self { id: item.id.clone(), at: item.at, audio, capture, is_typed: false }
+        Self { id: item.id.clone(), at: item.at, audio, has_gap: false, capture, is_typed: false }
     }
 }
 

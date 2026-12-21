@@ -51,10 +51,14 @@ pub struct History {
 impl History {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("history.json");
-        let items: Vec<HistoryItem> = files::read_json(&path).unwrap_or_default();
-        let failed = items.iter().filter(|item| item.failed.is_some()).map(|item| item.id.as_str()).collect();
-        let recordings = Recordings::open(&dir.join("recordings"), &failed);
-        Self { path, items, recordings }
+        let read = files::read_json::<Vec<HistoryItem>>(&path);
+        let recordings = Recordings::at(&dir.join("recordings"));
+        // With the list unreadable there is no telling which recordings are still wanted.
+        if let Ok(items) = &read {
+            let failed = items.iter().flatten().filter(|item| item.failed.is_some());
+            recordings.keep_only(&failed.map(|item| item.id.as_str()).collect());
+        }
+        Self { path, items: read.ok().flatten().unwrap_or_default(), recordings }
     }
 
     pub fn items(&self) -> &[HistoryItem] {
@@ -69,12 +73,20 @@ impl History {
 
     /// Adds a dictation whose recognition failed, with its recording. False if the recording
     /// could not be saved: then there is nothing to try again with, and no item.
+    /// One recognized meanwhile, by another try, stays as it is.
     pub fn add_failed(&mut self, item: HistoryItem, audio: &Audio) -> bool {
+        if self.items.iter().any(|other| other.id == item.id && other.failed.is_none()) {
+            return true;
+        }
         let saved = self.recordings.save(&item.id, audio);
         if saved {
             self.put(item);
         }
         saved
+    }
+
+    pub fn get(&self, id: &str) -> Option<&HistoryItem> {
+        self.items.iter().find(|item| item.id == id)
     }
 
     /// A failed dictation and its recording.
@@ -157,6 +169,16 @@ mod tests {
     }
 
     #[test]
+    fn a_second_try_that_fails_does_not_undo_the_first() {
+        let dir = folder("twice");
+        let mut history = History::load(&dir);
+        history.add(item("a", false));
+        assert!(history.add_failed(item("a", true), &Audio::new(vec![0.5; 1_600])));
+        assert_eq!(history.get("a").unwrap().text, "text of a");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recordings_go_with_their_items() {
         let dir = folder("delete");
         let audio = Audio::new(vec![0.5; 1_600]);
@@ -173,6 +195,22 @@ mod tests {
         std::fs::write(file("left-behind"), b"RIFF").unwrap();
         History::load(&dir);
         assert!(!file("left-behind").exists());
+    }
+
+    #[test]
+    fn a_damaged_list_is_set_aside_and_takes_no_recording_with_it() {
+        let dir = folder("damaged");
+        let mut history = History::load(&dir);
+        history.add_failed(item("a", true), &Audio::new(vec![0.5; 1_600]));
+        let list = dir.join("history.json");
+        let whole = std::fs::read(&list).unwrap();
+        std::fs::write(&list, &whole[..whole.len() - 3]).unwrap();
+
+        let mut history = History::load(&dir);
+        assert!(history.items().is_empty());
+        history.add(item("b", false));
+        assert!(dir.join("recordings/a.wav").exists());
+        assert_eq!(std::fs::read(dir.join("history.json.damaged")).unwrap().len(), whole.len() - 3);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::files;
+use crate::keys::{self, KeyName};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -127,24 +128,26 @@ impl Settings {
 
     /// The language model's own key; with OpenRouter and none of its own, the OpenRouter key
     /// from Recognition, so the same account is not entered twice.
-    pub fn llm_key(&self) -> String {
-        let key = crate::keys::get(crate::keys::KeyName::Llm);
-        if key.is_empty() && self.llm_provider == "openrouter" {
-            return crate::keys::get(crate::keys::KeyName::Openrouter);
-        }
-        key
+    pub fn llm_key(&self) -> Result<String, String> {
+        let key = self.key(KeyName::Llm)?;
+        if key.is_empty() && self.llm_provider == OPENROUTER { self.key(KeyName::Openrouter) } else { Ok(key) }
     }
 
-    /// The OpenRouter key of Recognition; with none of its own, the language model's when that is
-    /// OpenRouter too. Either page may hold the one key of the account.
-    pub fn openrouter_key(&self) -> String {
-        let key = crate::keys::get(crate::keys::KeyName::Openrouter);
-        if key.is_empty() && self.llm_provider == "openrouter" {
-            return crate::keys::get(crate::keys::KeyName::Llm);
-        }
-        key
+    /// The OpenRouter key of Recognition; with none of its own, the one entered for OpenRouter as
+    /// the language model service. Either page may hold the one key of the account.
+    pub fn openrouter_key(&self) -> Result<String, String> {
+        let key = self.key(KeyName::Openrouter)?;
+        if key.is_empty() { keys::get(KeyName::Llm, OPENROUTER) } else { Ok(key) }
+    }
+
+    /// The key entered in one place, whether or not another could stand in for it.
+    pub fn key(&self, name: KeyName) -> Result<String, String> {
+        keys::get(name, &self.llm_provider)
     }
 }
+
+/// OpenRouter's id in `cloud::llm::PROVIDERS`.
+const OPENROUTER: &str = "openrouter";
 
 /// Settings plus where they are saved.
 pub struct SettingsFile {
@@ -153,11 +156,14 @@ pub struct SettingsFile {
 }
 
 impl SettingsFile {
-    /// Reads the file; a missing or unreadable file gives the defaults, and fields added in
-    /// later versions take their defaults too.
+    /// Reads the file; a missing or unreadable file gives the defaults, and so does any single
+    /// field that is missing (added in a later version) or cannot be read.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let current = files::read_json(&path).unwrap_or_else(first_settings);
+        let current = match files::read_json(&path) {
+            Ok(Some(saved)) => readable_fields(saved),
+            Ok(None) | Err(files::Damaged) => first_settings(),
+        };
         Self { path, current }
     }
 
@@ -190,5 +196,39 @@ impl SettingsFile {
         files::write_json(&self.path, &next).map_err(|e| e.to_string())?;
         self.current = next;
         Ok(&self.current)
+    }
+}
+
+/// The settings in `saved`, field by field: one that cannot be read must not take the others,
+/// such as History being off, with it.
+fn readable_fields(saved: Value) -> Settings {
+    if let Ok(settings) = serde_json::from_value(saved.clone()) {
+        return settings;
+    }
+    let mut good = serde_json::Map::new();
+    for (name, value) in saved.as_object().into_iter().flatten() {
+        good.insert(name.clone(), value.clone());
+        if serde_json::from_value::<Settings>(Value::Object(good.clone())).is_err() {
+            log::warn!("the setting {name} cannot be read and takes its default");
+            good.remove(name);
+        }
+    }
+    serde_json::from_value(Value::Object(good)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_setting_that_cannot_be_read_does_not_take_the_others_with_it() {
+        let saved = serde_json::json!({
+            "saveHistory": false, "llmTimeoutSeconds": "6", "onboarded": true, "dictatePrompt": "Be brief.",
+            "fromALaterVersion": [1, 2],
+        });
+        let settings = readable_fields(saved);
+        assert!(!settings.save_history && settings.onboarded);
+        assert_eq!(settings.dictate_prompt, "Be brief.");
+        assert_eq!(settings.llm_timeout_seconds, Settings::default().llm_timeout_seconds);
     }
 }

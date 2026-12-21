@@ -6,5 +6,5 @@ mod download;
 mod engine;
 
 pub use catalog::{DEFAULT_MODEL, MODELS, Model, find};
-pub use download::{DownloadError, download, installed_path};
+pub use download::{DownloadError, clean_up, download, installed_path};
 pub use engine::LocalRecognizer;
