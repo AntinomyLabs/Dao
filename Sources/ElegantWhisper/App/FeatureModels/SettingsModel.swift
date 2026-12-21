@@ -15,6 +15,7 @@ struct SettingsDraft: Equatable {
     var llmEnabled: Bool
     var dictateMatchesAppTone: Bool
     var shareCursorTextWithLLM: Bool
+    var shareWindowTextWithLLM: Bool
     var provider: LLMProvider
     var baseURL: String
     var apiKey: String
@@ -37,6 +38,7 @@ struct SettingsDraft: Equatable {
         llmEnabled = settings.llmEnabled
         dictateMatchesAppTone = settings.dictateMatchesAppTone
         shareCursorTextWithLLM = settings.shareCursorTextWithLLM
+        shareWindowTextWithLLM = settings.shareWindowTextWithLLM
         provider = settings.llmProvider
         baseURL = settings.apiBaseURL
         apiKey = settings.apiKey
@@ -187,6 +189,7 @@ final class SettingsModel {
         sync(\.llmEnabled, store.llmEnabled)
         sync(\.dictateMatchesAppTone, store.dictateMatchesAppTone)
         sync(\.shareCursorTextWithLLM, store.shareCursorTextWithLLM)
+        sync(\.shareWindowTextWithLLM, store.shareWindowTextWithLLM)
     }
 
     private func sync<Value: Equatable>(_ keyPath: WritableKeyPath<SettingsDraft, Value>, _ value: Value) {
@@ -202,6 +205,7 @@ final class SettingsModel {
         store.llmProvider = draft.provider
         store.llmEnabled = draft.llmEnabled
         store.shareCursorTextWithLLM = draft.shareCursorTextWithLLM
+        store.shareWindowTextWithLLM = draft.shareWindowTextWithLLM
         store.apiBaseURL = draft.baseURL
         store.apiKey = draft.apiKey
         store.model = draft.model
@@ -211,6 +215,7 @@ final class SettingsModel {
         savedDraft.provider = saved.provider
         savedDraft.llmEnabled = saved.llmEnabled
         savedDraft.shareCursorTextWithLLM = saved.shareCursorTextWithLLM
+        savedDraft.shareWindowTextWithLLM = saved.shareWindowTextWithLLM
         savedDraft.baseURL = saved.baseURL
         savedDraft.apiKey = saved.apiKey
         savedDraft.model = saved.model

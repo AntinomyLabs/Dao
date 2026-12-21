@@ -306,6 +306,12 @@ private struct AISettingsView: View {
                     Text("Up to \(CursorTextContext.beforeLimit) characters before and \(CursorTextContext.afterLimit) after the cursor, to help with names and spelling. Password fields are skipped; links, emails, and secret-like strings are removed.")
                 }
                 .disabled(model.outputMode == .asSpoken)
+
+                Toggle(isOn: settings.immediate(\.shareWindowTextWithLLM) { $0.shareWindowTextWithLLM = $1 }) {
+                    Text("Send text from the front window")
+                    Text("Up to \(WindowTextContext.limit) characters from the window you're dictating into, such as the chat you're replying to, so names come out right. With Dictate, the model can also fill in a name you can't recall (\"what's it called\") when it appears there. Password fields, toolbars, and menus are skipped; links, emails, and secret-like strings are removed.")
+                }
+                .disabled(model.outputMode == .asSpoken)
             }
 
             Section("Language model") {

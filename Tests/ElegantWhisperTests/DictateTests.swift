@@ -67,6 +67,45 @@ final class DictateTests: XCTestCase {
         )
     }
 
+    func testANameFilledInFromTheScreenIsAccepted() {
+        let original = "跟那个谁说一声"
+        let corrected = "跟王建国说一声。"
+        XCTAssertEqual(
+            LLMRefiner.dictateRejectionReason(original: original, corrected: corrected, protectedTerms: []),
+            .addedContent,
+            "without screen text the name counts as added"
+        )
+        XCTAssertNil(LLMRefiner.dictateRejectionReason(
+            original: original,
+            corrected: corrected,
+            protectedTerms: [],
+            screenText: "王建国：预算明天给你"
+        ))
+    }
+
+    func testOnlyShortRunsCopiedWordForWordFromTheScreenAreLeftOut() {
+        let units = LLMRefiner.spokenUnits(in:)
+        XCTAssertEqual(
+            LLMRefiner.addedUnitCount(units("跟王建国说一声"), spoken: Set(units("跟那个谁说一声")), screen: units("王建国：预算明天给你")),
+            0
+        )
+        // Not word for word on screen.
+        XCTAssertEqual(
+            LLMRefiner.addedUnitCount(units("跟王国建说一声"), spoken: Set(units("跟那个谁说一声")), screen: units("王建国：预算明天给你")),
+            3
+        )
+        // Longer than a name, even if it is on screen.
+        let sentence = "预算明天上午十点之前发到你的邮箱里"
+        XCTAssertEqual(
+            LLMRefiner.addedUnitCount(units(sentence), spoken: [], screen: units("王建国：\(sentence)")),
+            units(sentence).count
+        )
+        XCTAssertEqual(
+            LLMRefiner.addedUnitCount(units("add Qdrant to the deps"), spoken: Set(units("add that vector thing to the deps")), screen: units("We picked Qdrant.")),
+            0
+        )
+    }
+
     func testDictateRulesOnlyApplyInDictateMode() throws {
         let refiner = LLMRefiner(settings: makeSettings(), stylePacks: try makeStylePacks())
         let original = "嗯那个我们明天下午三点不对四点开会吧"
@@ -121,6 +160,25 @@ final class DictateTests: XCTestCase {
         XCTAssertTrue(context.systemPrompt.contains("You are the cleanup step of a voice dictation app."))
         XCTAssertTrue(context.systemPrompt.contains("Tone for this app: Instant message."))
         XCTAssertEqual(context.model, LLMProvider.openRouterDictateModels[0])
+    }
+
+    func testDictateRequestCarriesTheWindowText() throws {
+        let settings = makeSettings()
+        settings.llmProvider = .openRouter
+        settings.apiBaseURL = "https://openrouter.ai/api/v1"
+        settings.apiKey = "test-key"
+        let packs = try makeStylePacks()
+        packs.setActive(id: StylePackStore.dictatePackID)
+
+        let window = try XCTUnwrap(WindowTextContext(title: "Budget", texts: ["王建国：预算明天给你"]))
+        let refiner = LLMRefiner(settings: settings, stylePacks: packs)
+        let context = try XCTUnwrap(refiner.makeRequestContext(
+            text: "跟那个谁说一声我们周四到",
+            speechContext: SpeechFocusContext(appName: "WeChat", terms: [], fillsInNames: true, windowText: window)
+        ))
+
+        XCTAssertTrue(context.systemPrompt.contains("<window_text>Window title: Budget\n王建国：预算明天给你</window_text>"))
+        XCTAssertTrue(context.screenText.contains("王建国"))
     }
 
     @MainActor

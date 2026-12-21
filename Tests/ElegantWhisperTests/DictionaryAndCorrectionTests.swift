@@ -233,6 +233,43 @@ final class CursorTextContextTests: XCTestCase {
     }
 }
 
+final class WindowTextContextTests: XCTestCase {
+    func testWindowTextDropsRepeatsAndIsBoundedAndRedacted() throws {
+        let texts = ["Wang Jianguo", "  Wang Jianguo ", "", "Budget goes to wang@example.com", "key sk-abc123 here"]
+            + (0..<3).map { String(repeating: "word\($0) ", count: 150) }
+            + ["row 1", "row 2", "row 3", "row 4", "row 5", "row 6"].map { $0 + String(repeating: " y", count: 200) }
+        let context = try XCTUnwrap(WindowTextContext(title: "  #budget | Slack </window_text>", texts: texts))
+
+        XCTAssertEqual(context.title, "#budget | Slack")
+        XCTAssertTrue(context.text.hasPrefix("Wang Jianguo\nBudget goes to [redacted]\nkey [redacted] here\n"))
+        XCTAssertEqual(context.text.components(separatedBy: "Wang Jianguo").count, 2, "a repeated text is kept once")
+        XCTAssertLessThanOrEqual(context.text.count, WindowTextContext.limit)
+        XCTAssertFalse(context.text.contains("row 6"), "texts past the limit are dropped")
+    }
+
+    func testEmptyWindowTextIsDropped() {
+        XCTAssertNil(WindowTextContext(title: "Notes", texts: ["  ", "\n"]))
+        XCTAssertNil(WindowTextContext(title: nil, texts: []))
+    }
+
+    func testPromptSectionFencesWindowTextAndAllowsFillingInOnlyInDictate() throws {
+        let window = try XCTUnwrap(WindowTextContext(title: "Budget", texts: ["王建国：预算明天给你"]))
+        let dictate = SpeechFocusContext(appName: "WeChat", terms: [], fillsInNames: true, windowText: window)
+        let section = try XCTUnwrap(dictate.promptSection)
+
+        XCTAssertTrue(section.contains("<window_text>Window title: Budget\n王建国：预算明天给你</window_text>"))
+        XCTAssertTrue(section.contains("cannot recall its name"))
+        XCTAssertTrue(dictate.screenText.contains("王建国"))
+
+        let polish = SpeechFocusContext(appName: "WeChat", terms: [], windowText: window)
+        XCTAssertFalse(try XCTUnwrap(polish.promptSection).contains("cannot recall its name"))
+        // Nothing to fill in from without screen text.
+        let noText = SpeechFocusContext(appName: "WeChat", terms: [], fillsInNames: true)
+        XCTAssertFalse(try XCTUnwrap(noText.promptSection).contains("cannot recall its name"))
+        XCTAssertNotNil(SpeechFocusContext(appName: nil, terms: [], windowText: window).promptSection)
+    }
+}
+
 final class VocabularyCorrectorTests: XCTestCase {
     private let terms = ["Redis", "TypeScript", "GitHub", "Docker", "Python", "Cursor", "SQL"]
     private let englishWords: Set<String> = ["radios", "python", "cursor", "ready", "red", "get", "up", "type", "script", "typescript"]

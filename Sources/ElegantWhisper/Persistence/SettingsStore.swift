@@ -24,6 +24,7 @@ final class SettingsStore: @unchecked Sendable {
         static let openRouterTranscriptionModel = "openRouterTranscriptionModel"
         static let llmEnabled = "llmEnabled"
         static let shareCursorTextWithLLM = "shareCursorTextWithLLM"
+        static let shareWindowTextWithLLM = "shareWindowTextWithLLM"
         static let readWindowText = "readWindowText"
         static let dictateMatchesAppTone = "dictateMatchesAppTone"
         static let lastStylePackID = "lastStylePackID"
@@ -186,6 +187,16 @@ final class SettingsStore: @unchecked Sendable {
         }
         set {
             defaults.set(newValue, forKey: Key.shareCursorTextWithLLM)
+        }
+    }
+
+    /// Opt-in: send redacted text from the front window with each polish or Dictate request.
+    var shareWindowTextWithLLM: Bool {
+        get {
+            defaults.object(forKey: Key.shareWindowTextWithLLM) as? Bool ?? false
+        }
+        set {
+            defaults.set(newValue, forKey: Key.shareWindowTextWithLLM)
         }
     }
 

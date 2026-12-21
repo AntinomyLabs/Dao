@@ -61,6 +61,8 @@ struct LLMRefinerRequestContext: Sendable {
     var isDictate = false
     /// Dictate: vocabulary hints that appear in the transcript and must survive the rewrite.
     var protectedTerms: [String] = []
+    /// Dictate: window and cursor text that was sent, where a filled-in name may come from.
+    var screenText = ""
 }
 
 final class LLMRefiner: Sendable {
@@ -265,7 +267,8 @@ final class LLMRefiner: Sendable {
             transcript: text,
             outputFormat: format,
             isDictate: isDictate,
-            protectedTerms: protectedTerms
+            protectedTerms: protectedTerms,
+            screenText: speechContext?.screenText ?? ""
         )
     }
 
@@ -331,7 +334,8 @@ final class LLMRefiner: Sendable {
         corrected rawCorrected: String,
         finishReason: String?,
         isDictate: Bool = false,
-        protectedTerms: [String] = []
+        protectedTerms: [String] = [],
+        screenText: String = ""
     ) -> CorrectionRejectionReason? {
         guard finishReason != "length" else {
             return .finishLength
@@ -347,7 +351,12 @@ final class LLMRefiner: Sendable {
             return .languageChanged
         }
         if isDictate {
-            return Self.dictateRejectionReason(original: original, corrected: corrected, protectedTerms: protectedTerms)
+            return Self.dictateRejectionReason(
+                original: original,
+                corrected: corrected,
+                protectedTerms: protectedTerms,
+                screenText: screenText
+            )
         }
         guard correctedCount <= max(32, Int(Double(originalCount) * 1.8)) else {
             return .tooLong
@@ -363,11 +372,13 @@ final class LLMRefiner: Sendable {
 
     /// Dictate deletes freely (fillers, stutters, abandoned wording), so the edit-distance limit
     /// does not apply. What it must not do is add: words never spoken, an answer to the dictation,
-    /// or a rewrite that drops a known term.
+    /// or a rewrite that drops a known term. A name filled in from the screen text is the one
+    /// kind of addition allowed.
     static func dictateRejectionReason(
         original: String,
         corrected: String,
-        protectedTerms: [String]
+        protectedTerms: [String],
+        screenText: String = ""
     ) -> CorrectionRejectionReason? {
         if let prefix = answerPrefixes.first(where: { corrected.lowercased().hasPrefix($0) }),
            !original.lowercased().hasPrefix(prefix)
@@ -380,8 +391,11 @@ final class LLMRefiner: Sendable {
             return .tooLong
         }
         // ASR fixes (配森 -> Python) introduce a few new units; whole new sentences do not pass.
-        let spoken = Set(originalUnits)
-        let added = correctedUnits.filter { !spoken.contains($0) }.count
+        let added = addedUnitCount(
+            correctedUnits,
+            spoken: Set(originalUnits),
+            screen: screenText.isEmpty ? [] : spokenUnits(in: screenText)
+        )
         guard Double(added) <= max(2, Double(correctedUnits.count) * 0.3) else {
             return .addedContent
         }
@@ -389,6 +403,41 @@ final class LLMRefiner: Sendable {
             return .droppedTerm
         }
         return nil
+    }
+
+    /// The longest name, in units, that may be filled in from the screen text.
+    static let filledInNameLimit = 12
+
+    /// Units of `corrected` that were never spoken, leaving out a short run that appears word for
+    /// word in the screen text: a name the speaker could not recall ("那个叫什么来着" -> Qdrant).
+    static func addedUnitCount(_ corrected: [String], spoken: Set<String>, screen: [String]) -> Int {
+        var count = 0
+        var run: [String] = []
+        func endRun() {
+            let filledIn = run.count <= filledInNameLimit && contains(run, in: screen)
+            if !filledIn {
+                count += run.count
+            }
+            run = []
+        }
+        for unit in corrected {
+            if spoken.contains(unit) {
+                endRun()
+            } else {
+                run.append(unit)
+            }
+        }
+        endRun()
+        return count
+    }
+
+    private static func contains(_ run: [String], in screen: [String]) -> Bool {
+        guard !run.isEmpty, run.count <= screen.count else {
+            return false
+        }
+        return (0...(screen.count - run.count)).contains { start in
+            screen[start..<start + run.count].elementsEqual(run)
+        }
     }
 
     /// Openers of a reply rather than a cleaned dictation.
@@ -614,7 +663,8 @@ final class LLMRefiner: Sendable {
                 corrected: normalized,
                 finishReason: parsed.finishReason,
                 isDictate: context.isDictate,
-                protectedTerms: context.protectedTerms
+                protectedTerms: context.protectedTerms,
+                screenText: context.screenText
             )
             guard rejectionReason == nil else {
                 DebugLog.event("llmRefineFallback:rejected:\(rejectionReason?.rawValue ?? "unknown"):originalChars=\(trimmedText.count):correctedChars=\(normalized.count):finishReason=\(parsed.finishReason ?? "nil")")

@@ -239,7 +239,8 @@ final class AppController {
                 seed: StylePackStore.seedTerms(for: activePack.id)
             ),
             cursorText: cursorText,
-            toneHint: dictating && settings.dictateMatchesAppTone ? category?.toneHint : nil
+            toneHint: dictating && settings.dictateMatchesAppTone ? category?.toneHint : nil,
+            fillsInNames: dictating
         )
         speechContext = context
         let vocabulary = SpeechVocabulary.terms(
@@ -253,13 +254,13 @@ final class AppController {
         currentSession?.focusedTerms = focusedTerms
         // Walking the whole window takes up to a few hundred milliseconds of AX IPC, so it runs in
         // the background while the user speaks; the result is only needed at finalize.
-        if settings.readWindowText,
+        if settings.readWindowText || sharesWindowText,
            let app = target?.app ?? originalApplication,
            app.bundleIdentifier != AppConstants.bundleIdentifier
         {
             let processIdentifier = app.processIdentifier
-            currentSession?.windowTerms = Task.detached(priority: .userInitiated) { [target] in
-                AXWindowTextReader.terms(processIdentifier: processIdentifier, focused: target)
+            currentSession?.windowRead = Task.detached(priority: .userInitiated) { [target] in
+                AXWindowTextReader.read(processIdentifier: processIdentifier, focused: target)
             }
         }
         DebugLog.event("asrContextBuilt total=\(vocabulary.count) focused=\(focusedTerms.count) llmTerms=\(context.terms.count) usedAX=\(!snippets.isEmpty) target=\(target != nil) appContext=\(context.appName != nil) cursorChars=\((cursorText?.before.count ?? 0) + (cursorText?.after.count ?? 0))")
@@ -315,12 +316,18 @@ final class AppController {
                 return
             }
             // Started with the recording and time-bounded, so normally already finished.
-            if let windowTerms = self.currentSession?.windowTerms {
-                let terms = await windowTerms.value
+            if let windowRead = self.currentSession?.windowRead {
+                let content = await windowRead.value
                 guard self.isCurrentSession(sessionID) else {
                     return
                 }
-                self.currentSession?.correctionTerms.append(contentsOf: terms)
+                if self.settings.readWindowText {
+                    self.currentSession?.correctionTerms.append(contentsOf: content.terms)
+                }
+                if self.sharesWindowText {
+                    self.speechContext?.windowText = content.text
+                    DebugLog.event("windowTextShared chars=\(content.text?.text.count ?? 0)")
+                }
             }
             self.transcriber.finish { [weak self] text in
                 guard let self else { return }
@@ -362,11 +369,12 @@ final class AppController {
         // Your own terms first, then what is on screen, then the Style Pack list.
         let baseTerms = session.dictionaryTerms + session.focusedTerms
         let seedTerms = StylePackStore.seedTerms(for: stylePacks.activePack().id)
-        let windowTerms = session.windowTerms
+        // The window may be read only for the language model; its words are hints only by choice.
+        let windowRead = settings.readWindowText ? session.windowRead : nil
         let stoppedAt = clock.now
         let clock = clock
         currentSession?.onlineTranscription = Task.detached(priority: .userInitiated) {
-            let onScreen = await windowTerms?.value ?? []
+            let onScreen = await windowRead?.value.terms ?? []
             let text = try await OnlineTranscriber.transcribe(
                 samples: samples,
                 language: language,
@@ -741,6 +749,11 @@ final class AppController {
         }
 
         return nil
+    }
+
+    /// "Send text from the front window" applies only when a language model will read the text.
+    private var sharesWindowText: Bool {
+        settings.llmEnabled && settings.shareWindowTextWithLLM
     }
 
     private func contextAppName(target: FocusTarget?, application: NSRunningApplication?) -> String? {

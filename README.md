@@ -51,7 +51,7 @@ When you start dictation, ElegantWhisper may read the **focused editable field**
 - Extracts up to **12 high-value tokens** (technical words, camelCase identifiers, etc.) from the focused field for local Apple Speech `contextualStrings`.
 - Skips secure password fields and filters URLs, emails, and obvious secret-like strings before token extraction.
 - Caps selected/visible snippet reads (2k / 4k characters) only to find those tokens; the snippets themselves are not sent to any API.
-- With **Settings → General → Use words from the front window** (on by default), it also reads text from the window you are dictating into (for example a chat thread or web page) in the background while you speak. Only technical words and capitalized names (up to 200) are kept, and they are used solely to fix the spelling of the transcript on this Mac. Password fields, toolbars, and menus are skipped, and the read is capped at 2,500 elements, 60,000 characters, and 0.3 seconds.
+- With **Settings → General → Use words from the front window** (on by default), it also reads text from the window you are dictating into (for example a chat thread or web page) in the background while you speak. Only technical words and capitalized names (up to 200) are kept, and they are used solely to fix the spelling of the transcript on this Mac, unless you turn on [Send text from the front window](#optional-text-from-the-front-window). Password fields, toolbars, and menus are skipped, and the read is capped at 2,500 elements, 60,000 characters, and 0.3 seconds.
 - After recognition, a local spelling pass fixes near-misses of your Dictionary, on-screen, and Style Pack terms (for example "redisk" → "Redis", or a name split in two such as "Elegan的 Visper" → "ElegantWhisper"). It only changes Latin-script words that are a close match and are not ordinary English words; the one exception is casing for terms you added to your Dictionary ("slack" → "Slack").
 
 ### What leaves your Mac with online recognition
@@ -76,13 +76,19 @@ Each Dictate or polish request sends to your configured OpenAI-compatible provid
 
 - The **final recognized transcript** (user message).
 - The active **Style Pack** system prompt.
-- Optional **local context** appended to the system prompt: foreground **app name** (≤40 characters) and up to **20 vocabulary hints** (AX-focused tokens plus active Style Pack seed terms, deduped)—not the full editor text.
+- Optional **local context** appended to the system prompt: foreground **app name** (≤40 characters) and up to **20 vocabulary hints** (AX-focused tokens plus active Style Pack seed terms, deduped)—not the full editor text, unless you turn on one of the two options below.
 
 No conversation history from prior dictations is sent. Each refinement is a single independent request.
 
 ### Optional: text around the cursor
 
 **Settings → AI Provider → Send text around the cursor** is off by default. When you turn it on (and polishing is enabled), each polish request also includes up to **400 characters before and 120 after** the insertion point, so the model can match names, terms, and spelling already in your document. Secure password fields are skipped, and links, emails, and secret-like strings are replaced with `[redacted]` before sending. Fields that do not support range reads are only read in full when they hold 20,000 characters or fewer.
+
+### Optional: text from the front window
+
+**Settings → Dictate → Send text from the front window** is off by default. When you turn it on (and Dictate or polishing is enabled), each request also includes the window's title and up to **4,000 characters** of text from the window you are dictating into, such as the chat you are replying to or the page you are reading. It is the same read as *Use words from the front window*: password fields, toolbars, and menus are skipped, repeated text is sent once, and links, emails, and secret-like strings are replaced with `[redacted]`.
+
+The model uses it to spell names the way the window does. With Dictate, it may also fill in a name you could not recall: say "跟那个谁说一声" or "add that vector database thing" and, if the window shows 王建国 or Qdrant, the model can write the name in place of your description. This is the only addition Dictate's output check allows, and only for a short run of words (12 at most) that appears word for word in the text that was sent.
 
 ## Requirements
 

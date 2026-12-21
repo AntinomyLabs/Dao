@@ -16,6 +16,6 @@ struct DictationSession: Identifiable {
     var onlineTranscription: Task<String, Error>?
     /// Shown in the floating bar after insertion when Dictate or polishing could not run.
     var warning: String?
-    /// Background read of technical words in the front window, started when recording starts.
-    var windowTerms: Task<[String], Never>?
+    /// Background read of the front window, started when recording starts.
+    var windowRead: Task<AXWindowTextReader.Content, Never>?
 }
