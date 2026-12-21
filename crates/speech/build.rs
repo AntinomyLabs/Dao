@@ -42,6 +42,20 @@ fn main() {
     for framework in ["Speech", "AVFoundation", "CoreMedia", "Foundation"] {
         println!("cargo:rustc-link-lib=framework={framework}");
     }
+    // The on-device engine's Metal code checks the system version at run time with a function
+    // from clang's runtime, which rustc's link leaves out; with link-time optimization the copy
+    // in Rust's std is dropped too, and a release build fails to link without this.
+    if let Some(runtime) = clang_runtime_libs() {
+        println!("cargo:rustc-link-search=native={}", runtime.display());
+        println!("cargo:rustc-link-lib=static=clang_rt.osx");
+    }
+}
+
+/// The folder of `libclang_rt.osx.a`, as the toolchain's clang reports it.
+fn clang_runtime_libs() -> Option<PathBuf> {
+    let found = Command::new("xcrun").args(["clang", "-print-runtime-dir"]).output().ok()?;
+    let dir = PathBuf::from(String::from_utf8(found.stdout).ok()?.trim());
+    Some(dir).filter(|dir| dir.join("libclang_rt.osx.a").is_file())
 }
 
 /// `<toolchain>/usr/lib/swift/macosx`, found from where `swiftc` lives.
