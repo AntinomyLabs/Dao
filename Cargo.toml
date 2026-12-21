@@ -1,0 +1,34 @@
+[workspace]
+members = ["app", "crates/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+publish = false
+
+[workspace.dependencies]
+# Our crates, one per responsibility (see ARCHITECTURE.md).
+dictation = { path = "crates/dictation" }
+speech = { path = "crates/speech" }
+cloud = { path = "crates/cloud" }
+platform = { path = "crates/platform" }
+
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "http2", "json", "multipart", "blocking"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+
+# Dependencies are built optimized even in debug builds, so audio and recognition
+# run at real speed while the app itself still compiles quickly.
+[profile.dev.package."*"]
+opt-level = 2

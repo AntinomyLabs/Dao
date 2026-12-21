@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "capsule",
+  "description": "The floating capsule: listens for the recording level and has finish and cancel buttons.",
+  "windows": ["capsule"],
+  "permissions": [
+    "core:event:default"
+  ]
+}
