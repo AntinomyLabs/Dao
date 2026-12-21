@@ -17,6 +17,7 @@ mod session;
 mod settings;
 mod state;
 mod stores;
+mod tray;
 mod windows;
 
 use tauri::{Manager, RunEvent};
@@ -41,6 +42,7 @@ fn main() {
             commands::get_history,
             commands::delete_history_item,
             commands::clear_history,
+            commands::retry_dictation,
             commands::get_dictionary,
             commands::get_suggestions,
             commands::accept_suggestion,
@@ -59,6 +61,8 @@ fn main() {
             commands::toggle_dictation,
             commands::finish_dictation,
             commands::cancel_dictation,
+            commands::take_back_dictation,
+            commands::set_interface_language,
         ])
         .setup(|app| {
             let handle = app.handle();
@@ -72,7 +76,13 @@ fn main() {
                 cache: paths.app_cache_dir()?,
             };
             app.manage(AppState::load(dirs, Dictations::new(handle.clone())));
-            windows::setup(handle)?;
+            app.state::<AppState>().read_launch_at_login();
+            tray::setup(handle)?;
+            windows::setup(handle);
+            // Opened by the system at login, 道 waits in the tray until it is wanted.
+            if !platform::login::opened_at_login() {
+                windows::show_main(handle);
+            }
             hotkey::listen(handle);
             permissions::watch(handle);
             // Load the on-device model now, so the first dictation does not wait for it.

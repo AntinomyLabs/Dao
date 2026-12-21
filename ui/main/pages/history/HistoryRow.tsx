@@ -1,17 +1,23 @@
-import { ChevronDown, Trash2 } from 'lucide-react';
+import { ChevronDown, RotateCw, Trash2 } from 'lucide-react';
 import { memo, useState } from 'react';
-import type { HistoryItem } from '../../../shared/api';
+import { retryDictation, type HistoryItem } from '../../../shared/api';
+import { messageStrings, reason } from '../../../shared/messages';
+import { Button } from '../../components/Button';
 import { CopyButton } from '../../components/CopyButton';
 import { IconButton } from '../../components/IconButton';
 import { useLang, useT } from '../../i18n';
 import { clock, seconds } from '../../lib/format';
+import { notifyError } from '../../state/notices';
 
 interface Props {
   item: HistoryItem;
   onDelete: (id: string) => void;
 }
 
-/** One dictation. When the language model changed the text, what was heard can be shown and copied. */
+/**
+ * One dictation. When the language model changed the text, what was heard can be shown and
+ * copied. One whose recognition failed says why, and can be tried again.
+ */
 export const HistoryRow = memo(function HistoryRow({ item, onDelete }: Props) {
   const t = useT();
   const lang = useLang();
@@ -24,7 +30,7 @@ export const HistoryRow = memo(function HistoryRow({ item, onDelete }: Props) {
         {clock(item.at, lang)}
       </time>
       <div className="h-body">
-        <p className="h-text selectable">{item.text}</p>
+        {item.failed ? <Failed item={item} /> : <p className="h-text selectable">{item.text}</p>}
         <p className="h-meta">
           {item.app && <span>{item.app}</span>}
           <span className="num">{seconds(item.seconds)}</span>
@@ -44,9 +50,26 @@ export const HistoryRow = memo(function HistoryRow({ item, onDelete }: Props) {
         )}
       </div>
       <div className="h-actions">
-        <CopyButton text={item.text} iconOnly />
+        {!item.failed && <CopyButton text={item.text} iconOnly />}
         <IconButton icon={Trash2} danger label={t.common.delete} onClick={() => onDelete(item.id)} />
       </div>
     </div>
   );
 });
+
+/** In place of the text: why there is none, and Retry. When that works, the text comes with the item. */
+function Failed({ item }: { item: HistoryItem }) {
+  const t = useT();
+  const lang = useLang();
+  const [retrying, setRetrying] = useState(false);
+  const retry = () => {
+    setRetrying(true);
+    retryDictation(item.id).catch(notifyError).finally(() => setRetrying(false));
+  };
+  return (
+    <div className="h-failed">
+      <p title={t.history.failedNote}>{[t.history.failed, reason(item.failed!, messageStrings(lang))].filter(Boolean).join(' · ')}</p>
+      <Button small icon={RotateCw} label={retrying ? t.history.retrying : t.history.retry} busy={retrying} onClick={retry} />
+    </div>
+  );
+}

@@ -58,11 +58,20 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "std",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
     "NSArray",
     "NSData",
+    "NSError",
     "NSRange",
     "NSString",
     "NSURL",
+] }
+objc2-service-management = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "SMAppService",
+    "objc2",
+    "objc2-foundation",
 ] }
 
 [target.'cfg(target_os = "windows")'.dependencies]

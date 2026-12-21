@@ -2,6 +2,7 @@
 //! milliseconds); the whole front window is read on a thread of its own while the user
 //! speaks, within its own time budget, and collected when recording stops.
 
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::thread::{self, JoinHandle};
 
 use cloud::transcription::{OpenAiTranscriber, OpenRouterTranscriber};
@@ -17,7 +18,14 @@ pub(super) struct Capture {
     pub focused_terms: Vec<String>,
     /// What the language model may see. Window text is added when recording stops.
     pub context: FocusContext,
-    window: Option<JoinHandle<WindowRead>>,
+    window: WindowReading,
+}
+
+/// The front window, being read on a thread of its own.
+#[derive(Default)]
+struct WindowReading {
+    reader: Mutex<Option<JoinHandle<WindowRead>>>,
+    read: OnceLock<Option<WindowRead>>,
 }
 
 impl Capture {
@@ -64,13 +72,22 @@ impl Capture {
             )),
             if window.is_some() { "being read" } else { "not read" },
         );
+        let window = WindowReading { reader: Mutex::new(window), read: OnceLock::new() };
         Self { target, focused_terms, context, window }
+    }
+
+    /// For a recording made earlier, when only the app's name was kept.
+    pub fn of_app(app_name: Option<&str>, settings: &Settings, dictionary: &[String]) -> Self {
+        warm_connections(settings);
+        let context = FocusContext::new(app_name, dictation::vocabulary_hints(dictionary, &[]));
+        Self { target: None, focused_terms: Vec::new(), context, window: WindowReading::default() }
     }
 
     /// The front window as read while the user spoke. The read is time-bounded, so this
     /// rarely waits.
-    pub fn take_window(&mut self) -> Option<WindowRead> {
-        self.window.take()?.join().ok()
+    pub fn window(&self) -> Option<&WindowRead> {
+        let WindowReading { reader, read } = &self.window;
+        read.get_or_init(|| reader.lock().unwrap_or_else(PoisonError::into_inner).take()?.join().ok()).as_ref()
     }
 }
 

@@ -1,11 +1,14 @@
 // The history list while the History page is open: loaded on arrival, new dictations added on
-// top as they finish.
+// top as they finish. One recognized after all takes the place of its failed attempt.
 
 import { useCallback, useEffect, useState } from 'react';
 import { clearHistory, deleteHistoryItem, getHistory, on, type HistoryItem } from '../../../shared/api';
 import { lastDictation } from '../../state/dictation';
 import { notifyError } from '../../state/notices';
 import { getSetting } from '../../state/settings';
+
+const put = (list: HistoryItem[], item: HistoryItem) =>
+  list.some((other) => other.id === item.id) ? list.map((other) => (other.id === item.id ? item : other)) : [item, ...list];
 
 export function useHistory() {
   const [items, setItems] = useState<HistoryItem[] | null>(null);
@@ -14,7 +17,7 @@ export function useHistory() {
     let open = true;
     getHistory().then((list) => open && setItems(list), notifyError);
     const stop = on('dictation-done', (item) => {
-      if (getSetting('saveHistory')) setItems((list) => list && [item, ...list]);
+      if (getSetting('saveHistory')) setItems((list) => list && put(list, item));
     });
     return () => {
       open = false;

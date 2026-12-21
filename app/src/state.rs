@@ -54,6 +54,16 @@ impl AppState {
         lock(&self.settings).get().clone()
     }
 
+    /// The user may have changed this in the system's own settings since.
+    pub fn read_launch_at_login(&self) {
+        let mut settings = lock(&self.settings);
+        if let Some(on) = platform::login::is_on().filter(|&on| on != settings.get().launch_at_login)
+            && let Err(error) = settings.update(&serde_json::json!({ "launchAtLogin": on }))
+        {
+            log::warn!("settings not saved: {error}");
+        }
+    }
+
     pub fn settings_file(&self) -> MutexGuard<'_, SettingsFile> {
         lock(&self.settings)
     }

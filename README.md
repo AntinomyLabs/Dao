@@ -23,9 +23,10 @@ Where only plain letters fit, the name is written Dao.
 ## How it works
 
 1. Tap the right Option key (right Alt on Windows and Linux) on its own, in any app.
-2. Speak. The capsule shows your voice; its ✕ cancels and its ✓ finishes, as does tapping the
-   key again.
-3. The text is typed where your cursor is. If there is no text field, it is copied instead.
+2. Speak. The capsule shows your voice; its ✕ or Esc cancels, and its ✓ finishes, as does
+   tapping the key again.
+3. The text is typed where your cursor is. If there is no text field, it is copied instead. You
+   can start the next one right away.
 
 ## Features
 
@@ -41,6 +42,10 @@ computer, or any OpenAI-compatible address. Its instructions can be edited.
 
 **A dictionary that learns.** Add words yourself, or fix a word right after a dictation and 道
 offers to remember the fix.
+
+**Nothing you said is lost.** A cancelled recording can be undone for a few seconds. One that
+could not be recognized, say because you were offline, is kept in History until you try again or
+delete it.
 
 **Your key.** Any modifier key on its own, or a key combination.
 

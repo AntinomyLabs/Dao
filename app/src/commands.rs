@@ -10,6 +10,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Manager, State};
 
 use crate::keys::{self, KeyName};
+use crate::session::Take;
 use crate::settings::{RecognitionProvider, Settings};
 use crate::state::AppState;
 use crate::stores::{HistoryItem, Suggestion, Term};
@@ -48,6 +49,10 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value)
         hotkey.check().map_err(|why| why.to_string())?;
     }
     let before = state.settings();
+    // The system has the last word on this one: if it refuses, nothing is saved.
+    if let Some(on) = patch.get("launchAtLogin").and_then(Value::as_bool) {
+        platform::login::set(on).map_err(|error| error.to_string())?;
+    }
     let after = state.settings_file().update(&patch)?.clone();
     // Other windows (the capsule, a second page) keep their copy current.
     crate::events::settings_changed(&app, &after);
@@ -149,6 +154,20 @@ pub fn delete_history_item(state: State<'_, AppState>, id: String) {
 #[tauri::command]
 pub fn clear_history(state: State<'_, AppState>) {
     state.history().clear();
+}
+
+/// Recognizes a failed dictation again. Answers when it is done, however it went; the item
+/// itself arrives as a 'dictation-done' event.
+#[tauri::command]
+pub async fn retry_dictation(app: AppHandle, id: String) -> Result<()> {
+    blocking(move || {
+        let state = app.state::<AppState>();
+        let (item, audio) = state.history().failed(&id).ok_or("The recording is gone")?;
+        let dictionary = state.dictionary().texts();
+        state.dictations.retry(Take::from_history(&item, audio, &state.settings(), &dictionary));
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -267,6 +286,18 @@ pub fn finish_dictation(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn cancel_dictation(state: State<'_, AppState>) {
     state.dictations.cancel();
+}
+
+/// The capsule's Undo or Retry button.
+#[tauri::command]
+pub fn take_back_dictation(state: State<'_, AppState>) {
+    state.dictations.take_back();
+}
+
+/// The main window tells its language, which the tray menu follows.
+#[tauri::command]
+pub async fn set_interface_language(app: AppHandle, language: crate::tray::Language) {
+    crate::tray::set_language(&app, language);
 }
 
 async fn blocking<T: Send + 'static>(

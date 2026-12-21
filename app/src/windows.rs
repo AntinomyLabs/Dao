@@ -1,11 +1,7 @@
-//! The two windows and the tray icon. Both windows are created at launch from
+//! The two windows. Both are created at launch from
 //! tauri.conf.json and only ever shown and hidden, so they appear instantly.
 
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Manager, PhysicalPosition, WindowEvent};
-
-use crate::state::AppState;
 
 const MAIN: &str = "main";
 const CAPSULE: &str = "capsule";
@@ -13,9 +9,8 @@ const CAPSULE: &str = "capsule";
 /// pixels. The pill sits 11 more above it, in the window's see-through margin.
 const CAPSULE_BOTTOM_GAP: f64 = 28.0;
 
-pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+pub fn setup(app: &AppHandle) {
     make_capsule_a_panel(app);
-    setup_tray(app)?;
     if let Some(main) = app.get_webview_window(MAIN) {
         // Closing the main window hides it; the app keeps running in the tray.
         let window = main.clone();
@@ -26,8 +21,6 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
         });
     }
-    show_main(app);
-    Ok(())
 }
 
 pub fn show_main(app: &AppHandle) {
@@ -138,31 +131,4 @@ fn make_capsule_a_panel(app: &AppHandle) {
     }
     #[cfg(not(target_os = "macos"))]
     let _ = app;
-}
-
-fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let open = MenuItem::with_id(app, "open", "Open 道", true, None::<&str>)?;
-    let dictate = MenuItem::with_id(app, "dictate", "Start or stop dictation", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit 道", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &dictate, &separator, &quit])?;
-    let mut tray = TrayIconBuilder::with_id("dao").menu(&menu).tooltip("道");
-    // macOS menu bar: the mark in black on clear, which the system tints for light and dark menus
-    #[cfg(target_os = "macos")]
-    {
-        let mark = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-template.png"))?;
-        tray = tray.icon_templated(mark);
-    }
-    #[cfg(not(target_os = "macos"))]
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.on_menu_event(|app, event| match event.id.as_ref() {
-        "open" => show_main(app),
-        "dictate" => app.state::<AppState>().dictations.toggle(),
-        "quit" => app.exit(0),
-        _ => {}
-    })
-    .build(app)?;
-    Ok(())
 }

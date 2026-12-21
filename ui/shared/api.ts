@@ -3,6 +3,7 @@
 
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UiLang } from './lang';
 
 // In a plain browser (`npx vite`) there is no Rust side: calls go to an in-memory mock so the UI
 // can be previewed. The mock is a separate chunk, loaded only there.
@@ -127,12 +128,19 @@ export interface HistoryItem {
   app: string | null;
   /** Length of the recording. */
   seconds: number;
+  /** Why recognition failed; `text` is then empty, and retryDictation tries again. */
+  failed: Why | null;
 }
 
 /** Newest first. */
 export const getHistory = () => invoke<HistoryItem[]>('get_history');
 export const deleteHistoryItem = (id: string) => invoke<void>('delete_history_item', { id });
 export const clearHistory = () => invoke<void>('clear_history');
+/**
+ * Recognizes a failed dictation again with the settings of now. Answers when it is done,
+ * however it went; the item itself arrives as a 'dictation-done' event. Nothing is typed.
+ */
+export const retryDictation = (id: string) => invoke<void>('retry_dictation', { id });
 
 // ---------- dictionary ----------
 
@@ -285,30 +293,34 @@ export const listOnlineModels = (listFor: 'languageModel' | 'recognition', refre
 export const toggleDictation = () => invoke<void>('toggle_dictation');
 export const finishDictation = () => invoke<void>('finish_dictation');
 export const cancelDictation = () => invoke<void>('cancel_dictation');
+/** The button of the capsule's message: Undo after a cancel, Retry after a failure. */
+export const takeBackDictation = () => invoke<void>('take_back_dictation');
+/** The tray menu follows the interface language. */
+export const setInterfaceLanguage = (language: UiLang) => invoke<void>('set_interface_language', { language });
 
 // ---------- events from the Rust side ----------
 
 export type Phase = 'idle' | 'recording' | 'transcribing' | 'polishing' | 'inserting';
 
+/**
+ * What the user is doing comes first: 'recording' also while earlier dictations are still being
+ * turned into text; otherwise the step of the oldest of those.
+ */
 export interface DictationState {
   phase: Phase;
-  /** Shown in the capsule when a dictation ends, when something did not go as planned. */
+  /** Shown in the capsule, over any phase, until an event comes without it; never while recording. */
   message: CapsuleMessage | null;
 }
 
 /**
- * Which step of a dictation did not go as planned, and why, as app/src/session/message.rs
- * sends it; the capsule words it in the interface language and says where to fix it.
- * - step: 'recognition' (nothing was typed), 'cleanup' (typed as recognized), 'noSpeech',
- *   'copied' (no field to type into: the text is on the clipboard).
- * - cause: 'noKey' | 'keyRejected' | 'openrouterKey' (an OpenRouter key saved for another
- *   service) | 'noCredits' | 'spendingLimit' | 'modelNotAllowed' | 'mayTrain' (only providers
- *   that may train on it serve the model) | 'noModel' | 'notice' (the
- *   note on online services not read) | 'timeout' | 'network' | 'other' (see detail) | 'none'.
- * - detail: the service's or the app's own words, in English.
+ * Why a step failed, as app/src/session/message.rs sends it.
+ * - 'openrouterKey': an OpenRouter key saved for another service.
+ * - 'mayTrain': only providers that may train on it serve the model.
+ * - 'notice': the note on online services was not read.
+ * - 'other': see detail, the service's or the app's own words, in English.
+ * - 'none': the step says it all.
  */
-export interface CapsuleMessage {
-  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied';
+export interface Why {
   cause:
     | 'noKey'
     | 'keyRejected'
@@ -321,9 +333,25 @@ export interface CapsuleMessage {
     | 'notice'
     | 'timeout'
     | 'network'
+    | 'noMicrophone'
+    | 'microphoneNotAllowed'
     | 'other'
     | 'none';
   detail: string;
+}
+
+/**
+ * Which step of a dictation did not go as planned, and why. The capsule words it in the
+ * interface language and says where to fix it (messages.ts).
+ * - 'recognition': nothing was typed. 'cleanup': typed as recognized. 'noSpeech': no words heard.
+ * - 'copied': no field to type into, so the text is on the clipboard. 'notTyped': not even that.
+ * - 'cancelled': by the user. 'microphone': it could not be opened. 'silent': it gave no sound.
+ */
+export interface CapsuleMessage extends Why {
+  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied' | 'notTyped' | 'cancelled' | 'microphone' | 'silent';
+  button: 'undo' | 'retry' | null;
+  /** The recording (or the text, for 'notTyped') is in History. */
+  saved: boolean;
 }
 
 export interface Notice {
@@ -343,7 +371,7 @@ interface EventMap {
   'dictation-state': DictationState;
   /** Microphone level 0..1, about 30 times a second while recording. */
   'dictation-level': number;
-  /** A finished dictation, whether or not history is saved. */
+  /** A finished dictation, whether or not history is saved; or one that failed and was saved. */
   'dictation-done': HistoryItem;
   notice: Notice;
   'model-download': ModelDownload;

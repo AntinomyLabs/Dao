@@ -12,7 +12,12 @@ reqwest.workspace = true
 thiserror.workspace = true
 audioadapter-buffers = "5.1"
 cpal = "0.18"
+flacenc = { version = "0.5", default-features = false }
 rtrb = "0.3"
 rubato = "5"
 sha2 = "0.10"
 transcribe-cpp = "0.6"
+
+[dev-dependencies]
+# Reads back what the FLAC encoder wrote, to show that it is lossless.
+claxon = "0.4"

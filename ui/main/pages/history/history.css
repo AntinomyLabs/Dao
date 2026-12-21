@@ -15,6 +15,7 @@
 }
 .h-time { padding-top: 1px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
 .h-text { line-height: 1.6; text-wrap: pretty; }
+.h-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--text-2); }
 .h-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--text-3); font-size: 12px; }
 
 /* "Cleaned up ⌄": shows what recognition heard before the language model */

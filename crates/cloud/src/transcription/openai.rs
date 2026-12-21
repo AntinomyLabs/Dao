@@ -1,13 +1,15 @@
 //! OpenAI's speech to text: a multipart upload that takes several languages, word hints and a
 //! prompt.
 
+use std::time::Duration;
+
 use dictation::Language;
 use reqwest::blocking::multipart::{Form, Part};
 use speech::{Audio, RecognitionError, RecognitionRequest, Recognizer};
 
 use super::{
-    CHECK_TIMEOUT, HINT_REFUSALS, NO_KEY, TIMEOUT, hints, is_openrouter_key, log_upload, require_key, too_short,
-    transcript,
+    CHECK_TIMEOUT, Encoded, HINT_REFUSALS, NO_KEY, encode, hints, is_openrouter_key, log_upload, require_key,
+    time_limit, too_short, transcript,
 };
 use crate::failure::Failure;
 use crate::http;
@@ -42,7 +44,7 @@ impl OpenAiTranscriber {
         Ok(format!("Key works. {} is available.", self.model))
     }
 
-    fn form(&self, wav: Vec<u8>, language: Language, hints: &[&str], prompt: Option<&str>) -> Form {
+    fn form(&self, recording: &Encoded, language: Language, hints: &[&str], prompt: Option<&str>) -> Form {
         let mut form = Form::new().text("model", self.model.clone()).text("response_format", "json");
         for &code in languages(language) {
             form = form.text("languages[]", code);
@@ -53,12 +55,15 @@ impl OpenAiTranscriber {
         if let Some(prompt) = prompt {
             form = form.text("prompt", prompt.to_owned());
         }
-        let file = Part::bytes(wav).file_name("dictation.wav").mime_str("audio/wav").expect("a valid MIME type");
+        let file = Part::bytes(recording.bytes.clone())
+            .file_name(format!("dictation.{}", recording.format))
+            .mime_str(&format!("audio/{}", recording.format))
+            .expect("a valid MIME type");
         form.part("file", file)
     }
 
-    fn send(&self, api_key: &str, form: Form) -> Result<String, Failure> {
-        let upload = http::client().post(Self::ENDPOINT).bearer_auth(api_key).multipart(form).timeout(TIMEOUT);
+    fn send(&self, api_key: &str, form: Form, limit: Duration) -> Result<String, Failure> {
+        let upload = http::client().post(Self::ENDPOINT).bearer_auth(api_key).multipart(form).timeout(limit);
         transcript(&http::send(upload)?)
     }
 }
@@ -69,15 +74,15 @@ impl Recognizer for OpenAiTranscriber {
         if too_short(audio) {
             return Ok(String::new());
         }
-        let wav = audio.to_wav();
+        let recording = encode(audio, true);
         let hints = hints::select(request.hints);
         let prompt = request.app_name.map(|app| format!("Voice dictation typed into {app}."));
-        log_upload("OpenAI", &self.model, audio, wav.len(), hints.len());
+        log_upload("OpenAI", &self.model, audio, recording.bytes.len(), hints.len());
         let offered = !hints.is_empty() || prompt.is_some();
         let refusals_key = format!("openai/{}", self.model);
         let text = hints::send(&HINT_REFUSALS, &refusals_key, offered, |with_hints| {
             let (hints, prompt) = if with_hints { (&hints[..], prompt.as_deref()) } else { (&[][..], None) };
-            self.send(key, self.form(wav.clone(), request.language, hints, prompt))
+            self.send(key, self.form(&recording, request.language, hints, prompt), time_limit(audio))
         })?;
         Ok(text)
     }
@@ -99,6 +104,10 @@ mod tests {
     use std::io::Read;
 
     use super::*;
+
+    fn recording() -> Encoded {
+        Encoded { bytes: b"AUDIO".to_vec(), format: "flac" }
+    }
 
     fn transcriber() -> OpenAiTranscriber {
         OpenAiTranscriber { api_key: "sk-test".into(), model: "gpt-transcribe".into() }
@@ -124,7 +133,7 @@ mod tests {
     #[test]
     fn the_upload_carries_model_languages_hints_prompt_and_file() {
         let form = transcriber().form(
-            b"AUDIO".to_vec(),
+            &recording(),
             Language::SimplifiedChinese,
             &["Redis"],
             Some("Voice dictation typed into Notes."),
@@ -140,13 +149,13 @@ mod tests {
         ] {
             assert!(body.contains(&expected), "{expected:?} missing from {body}");
         }
-        assert!(body.contains("filename=\"dictation.wav\"\nContent-Type: audio/wav\n\nAUDIO\n"));
+        assert!(body.contains("filename=\"dictation.flac\"\nContent-Type: audio/flac\n\nAUDIO\n"));
         assert!(!body.contains("name=\"language\""), "the model takes languages[], not language");
     }
 
     #[test]
     fn without_hints_there_are_no_keywords_and_no_prompt() {
-        let body = body(transcriber().form(b"AUDIO".to_vec(), Language::English, &[], None));
+        let body = body(transcriber().form(&recording(), Language::English, &[], None));
         assert!(!body.contains("keywords[]") && !body.contains("name=\"prompt\""));
         assert!(body.contains(&field("languages[]", "en")));
     }

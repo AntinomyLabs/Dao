@@ -1,6 +1,8 @@
 //! OpenRouter's speech to text: JSON with the audio in base64, one language, `keyterms` for the
 //! models that take them, and a prompt for the providers that read one.
 
+use std::time::Duration;
+
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use reqwest::Url;
@@ -8,7 +10,9 @@ use reqwest::blocking::RequestBuilder;
 use serde::Serialize;
 use speech::{Audio, RecognitionError, RecognitionRequest, Recognizer};
 
-use super::{CHECK_TIMEOUT, HINT_REFUSALS, NO_KEY, TIMEOUT, hints, log_upload, require_key, too_short, transcript};
+use super::{
+    CHECK_TIMEOUT, HINT_REFUSALS, NO_KEY, encode, hints, log_upload, require_key, time_limit, too_short, transcript,
+};
 use crate::failure::Failure;
 use crate::http::{self, APP_NAME};
 
@@ -49,6 +53,14 @@ struct Routing {
 }
 
 const NO_TRAINING: Routing = Routing { data_collection: "deny" };
+
+/// Makers whose models took FLAC when tried (December 2026). Meta's answer HTTP 400 to anything
+/// but WAV, so every other maker gets WAV.
+const TAKE_FLAC: [&str; 3] = ["openai/", "microsoft/", "mistralai/"];
+
+fn takes_flac(model: &str) -> bool {
+    TAKE_FLAC.iter().any(|maker| model.trim().starts_with(maker))
+}
 
 /// Terms named in the prompt as well, for providers that read a prompt but take no keyterms.
 const PROMPT_TERMS: usize = 20;
@@ -96,14 +108,14 @@ impl OpenRouterTranscriber {
         }
     }
 
-    fn upload(&self, api_key: &str, upload: &Upload<'_>) -> RequestBuilder {
+    fn upload(&self, api_key: &str, upload: &Upload<'_>, limit: Duration) -> RequestBuilder {
         http::client()
             .post(Self::ENDPOINT)
             .bearer_auth(api_key)
             // Lets OpenRouter attribute the requests to the app.
             .header("X-Title", APP_NAME)
             .json(upload)
-            .timeout(TIMEOUT)
+            .timeout(limit)
     }
 }
 
@@ -113,22 +125,22 @@ impl Recognizer for OpenRouterTranscriber {
         if too_short(audio) {
             return Ok(String::new());
         }
-        // OpenRouter documents WAV for audio sent in base64.
-        let wav = BASE64.encode(audio.to_wav());
+        let recording = encode(audio, takes_flac(&self.model));
+        let data = BASE64.encode(&recording.bytes);
         let hints = hints::select(request.hints);
         let prompt = prompt(request.app_name, &hints);
-        log_upload("OpenRouter", &self.model, audio, wav.len(), hints.len());
+        log_upload("OpenRouter", &self.model, audio, data.len(), hints.len());
         let refusals_key = format!("openrouter/{}", self.model);
         let text = hints::send(&HINT_REFUSALS, &refusals_key, !hints.is_empty(), |with_hints| {
             let upload = Upload {
                 model: &self.model,
-                input_audio: InputAudio { data: &wav, format: "wav" },
+                input_audio: InputAudio { data: &data, format: recording.format },
                 language: request.language.iso639(),
                 keyterms: if with_hints { &hints } else { &[] },
                 prompt: prompt.as_deref(),
                 provider: NO_TRAINING,
             };
-            transcript(&http::send(self.upload(key, &upload))?)
+            transcript(&http::send(self.upload(key, &upload, time_limit(audio)))?)
         })?;
         Ok(text)
     }
@@ -151,7 +163,7 @@ mod tests {
 
     fn sent(upload: &Upload<'_>) -> (reqwest::blocking::Request, Value) {
         let transcriber = OpenRouterTranscriber { api_key: "sk-or-v1-test".into(), model: upload.model.into() };
-        let request = transcriber.upload("sk-or-v1-test", upload).build().unwrap();
+        let request = transcriber.upload("sk-or-v1-test", upload, Duration::from_secs(15)).build().unwrap();
         let body = serde_json::from_slice(request.body().unwrap().as_bytes().unwrap()).unwrap();
         (request, body)
     }
@@ -179,6 +191,12 @@ mod tests {
         assert_eq!(body["provider"], json!({"data_collection": "deny"}), "no provider that may train");
         let audio = BASE64.decode(body["input_audio"]["data"].as_str().unwrap()).unwrap();
         assert_eq!(&audio[..4], b"RIFF");
+    }
+
+    #[test]
+    fn only_makers_known_to_take_flac_get_it() {
+        assert!(takes_flac("openai/gpt-transcribe") && takes_flac("mistralai/voxtral-small-transcribe-3-0"));
+        assert!(!takes_flac("meta/muse-voice-transcribe-1.0") && !takes_flac("someone/new-model"));
     }
 
     #[test]

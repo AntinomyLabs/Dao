@@ -4,6 +4,7 @@
 
 mod dictionary;
 mod history;
+mod recordings;
 mod suggestions;
 
 pub use dictionary::{Dictionary, Term};

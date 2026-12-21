@@ -11,7 +11,7 @@ export const lastDictation = createStore<HistoryItem | null>(null);
 
 export async function loadDictation() {
   on('dictation-state', (state) => dictation.set(state));
-  on('dictation-done', (item) => lastDictation.set(item));
+  on('dictation-done', (item) => item.failed || lastDictation.set(item));
   const history = await getHistory();
-  lastDictation.set(history[0] ?? null);
+  lastDictation.set(history.find((item) => !item.failed) ?? null);
 }

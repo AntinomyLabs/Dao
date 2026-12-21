@@ -1,7 +1,8 @@
 # Draws the app icon: the yin-yang mark (only the two fishes, no trigrams) on a dark rounded
-# square, over a faint wall of dots like the website's. Also draws the macOS menu bar icon (black on clear, a template image).
+# square, over a faint wall of dots like the website's. Also draws the macOS menu bar icons (black on clear, template
+# images): the mark, and the mark with a dot beside it for while 道 is listening.
 #
-#   /usr/bin/python3 scripts/render-icon.py app/icons/source.png app/icons/tray-template.png
+#   /usr/bin/python3 scripts/render-icon.py app/icons/source.png app/icons/tray-template.png app/icons/tray-recording-template.png
 #   npx tauri icon app/icons/source.png -o app/icons
 import math
 import sys
@@ -61,15 +62,21 @@ def app_icon(path):
     img.resize((1024, 1024), Image.LANCZOS).save(path)
 
 
-def tray_icon(path):
+def tray_icon(path, recording=False):
     # 22 pt menu bar icon at 2x; black on clear, so macOS can tint it for light and dark menus
     size = 44 * SS
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     clear, ink = (0, 0, 0, 0), (0, 0, 0, 255)
     taiji(d, size / 2, size / 2, 17 * SS, ink, clear, ring=ink, ring_w=int(2.2 * SS))
+    if recording:
+        # at the lower right, with a clear gap around it so it reads as a dot of its own
+        x, y = 34 * SS, 34 * SS
+        for r, fill in ((10 * SS, clear), (7 * SS, ink)):
+            d.ellipse((x - r, y - r, x + r, y + r), fill=fill)
     img.resize((44, 44), Image.LANCZOS).save(path)
 
 
 app_icon(sys.argv[1])
 tray_icon(sys.argv[2])
+tray_icon(sys.argv[3], recording=True)

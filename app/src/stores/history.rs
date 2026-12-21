@@ -1,8 +1,11 @@
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use speech::Audio;
 
+use super::recordings::Recordings;
 use crate::files;
+use crate::session::{Take, Why};
 
 /// Older dictations are dropped past this many.
 const LIMIT: usize = 1_000;
@@ -19,38 +22,86 @@ pub struct HistoryItem {
     pub recognized: Option<String>,
     pub app: Option<String>,
     pub seconds: f32,
+    /// Why recognition failed; `text` is then empty and the recording is kept.
+    pub failed: Option<Why>,
+}
+
+impl HistoryItem {
+    /// The item of `take`, still without its text.
+    pub fn of(take: &Take, failed: Option<Why>) -> Self {
+        Self {
+            id: take.id.clone(),
+            at: take.at,
+            text: String::new(),
+            recognized: None,
+            app: take.app_name().map(str::to_owned),
+            seconds: take.audio.seconds(),
+            failed,
+        }
+    }
 }
 
 /// Newest first.
 pub struct History {
     path: PathBuf,
     items: Vec<HistoryItem>,
+    recordings: Recordings,
 }
 
 impl History {
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("history.json");
-        let items = files::read_json(&path).unwrap_or_default();
-        Self { path, items }
+        let items: Vec<HistoryItem> = files::read_json(&path).unwrap_or_default();
+        let failed = items.iter().filter(|item| item.failed.is_some()).map(|item| item.id.as_str()).collect();
+        let recordings = Recordings::open(&dir.join("recordings"), &failed);
+        Self { path, items, recordings }
     }
 
     pub fn items(&self) -> &[HistoryItem] {
         &self.items
     }
 
+    /// Adds a finished dictation, in place of its failed attempt if there was one.
     pub fn add(&mut self, item: HistoryItem) {
-        self.items.insert(0, item);
-        self.items.truncate(LIMIT);
-        self.save();
+        self.recordings.delete(&item.id);
+        self.put(item);
+    }
+
+    /// Adds a dictation whose recognition failed, with its recording. False if the recording
+    /// could not be saved: then there is nothing to try again with, and no item.
+    pub fn add_failed(&mut self, item: HistoryItem, audio: &Audio) -> bool {
+        let saved = self.recordings.save(&item.id, audio);
+        if saved {
+            self.put(item);
+        }
+        saved
+    }
+
+    /// A failed dictation and its recording.
+    pub fn failed(&self, id: &str) -> Option<(HistoryItem, Audio)> {
+        let item = self.items.iter().find(|item| item.id == id && item.failed.is_some())?;
+        Some((item.clone(), self.recordings.load(id)?))
     }
 
     pub fn remove(&mut self, id: &str) {
+        self.recordings.delete(id);
         self.items.retain(|item| item.id != id);
         self.save();
     }
 
     pub fn clear(&mut self) {
-        self.items.clear();
+        self.items.drain(..).for_each(|item| self.recordings.delete(&item.id));
+        self.save();
+    }
+
+    fn put(&mut self, item: HistoryItem) {
+        match self.items.iter_mut().find(|other| other.id == item.id) {
+            Some(before) => *before = item,
+            None => self.items.insert(0, item),
+        }
+        for old in self.items.drain(LIMIT.min(self.items.len())..) {
+            self.recordings.delete(&old.id);
+        }
         self.save();
     }
 
@@ -58,5 +109,77 @@ impl History {
         if let Err(error) = files::write_json(&self.path, &self.items) {
             log::warn!("history not saved: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: &str, failed: bool) -> HistoryItem {
+        let why = || serde_json::from_str(r#"{"cause": "network", "detail": "network error"}"#).unwrap();
+        HistoryItem {
+            id: id.into(),
+            at: 0,
+            text: if failed { String::new() } else { format!("text of {id}") },
+            recognized: None,
+            app: None,
+            seconds: 1.0,
+            failed: failed.then(why),
+        }
+    }
+
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dao-history-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn a_failed_dictation_keeps_its_recording_until_it_is_recognized() {
+        let dir = folder("retry");
+        let audio = Audio::new(vec![0.5; 1_600]);
+        let mut history = History::load(&dir);
+        assert!(history.add_failed(item("a", true), &audio));
+        history.add(item("b", false));
+
+        // after a restart
+        let mut history = History::load(&dir);
+        let (failed, kept) = history.failed("a").unwrap();
+        assert_eq!((failed.id.as_str(), kept.samples().len()), ("a", 1_600));
+        assert!(history.failed("b").is_none());
+
+        history.add(item("a", false));
+        let ids: Vec<&str> = history.items().iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(ids, ["b", "a"], "it stays where it was");
+        assert!(history.failed("a").is_none() && !dir.join("recordings/a.wav").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn recordings_go_with_their_items() {
+        let dir = folder("delete");
+        let audio = Audio::new(vec![0.5; 1_600]);
+        let mut history = History::load(&dir);
+        for id in ["a", "b"] {
+            history.add_failed(item(id, true), &audio);
+        }
+        let file = |id: &str| dir.join(format!("recordings/{id}.wav"));
+        history.remove("a");
+        assert!(!file("a").exists() && file("b").exists());
+        history.clear();
+        assert!(!file("b").exists());
+
+        std::fs::write(file("left-behind"), b"RIFF").unwrap();
+        History::load(&dir);
+        assert!(!file("left-behind").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn history_from_before_failures_were_kept_is_read() {
+        let old = r#"[{"id": "a", "at": 1, "text": "hi", "recognized": null, "app": "Notes", "seconds": 1.5}]"#;
+        let items: Vec<HistoryItem> = serde_json::from_str(old).unwrap();
+        assert_eq!(items[0].failed, None);
     }
 }

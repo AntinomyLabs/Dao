@@ -1,15 +1,25 @@
 // The floating capsule: a level meter while you speak, the phase while the text is being made,
-// and a short message afterwards. The Rust side shows and hides the window; this page only
-// follows 'dictation-state' and draws 'dictation-level'.
+// and a short message afterwards, with a button when something can be brought back. The Rust side
+// shows and hides the window and ends a message; this page only follows 'dictation-state' and
+// draws 'dictation-level'.
 
 import '../shared/tokens.css';
 import './capsule.css';
-import { cancelDictation, finishDictation, inBrowserPreview, on, toggleDictation, type DictationState } from '../shared/api';
+import {
+  cancelDictation,
+  finishDictation,
+  inBrowserPreview,
+  on,
+  takeBackDictation,
+  toggleDictation,
+  type DictationState,
+} from '../shared/api';
 import { onLangSaved, savedLang } from '../shared/lang';
+import { messageLines, messageStrings } from '../shared/messages';
 import { Meter } from './meter';
-import { capsuleStrings, messageLines } from './strings';
 
-const MESSAGE_SECONDS = 4;
+/** A microphone that gives no sound at all for this long is muted, or not the one meant. */
+const QUIET_MS = 2500;
 
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const pill = el<HTMLDivElement>('pill');
@@ -18,18 +28,25 @@ const messageWhat = document.querySelector<HTMLSpanElement>('#message .what')!;
 const messageWhy = document.querySelector<HTMLSpanElement>('#message .why')!;
 const cancel = el<HTMLButtonElement>('cancel');
 const finish = el<HTMLButtonElement>('finish');
+const again = el<HTMLButtonElement>('again');
+const quiet = el<HTMLParagraphElement>('quiet');
 // the pill's edge glows with the voice
 const meter = new Meter(el<HTMLCanvasElement>('meter'), (level) => pill.style.setProperty('--level', level.toFixed(3)));
 
-let strings = capsuleStrings(savedLang());
+let strings = messageStrings(savedLang());
 let state: DictationState = { phase: 'idle', message: null };
-let messageTimer = 0;
+let quietTimer = 0;
 
 function render() {
-  const { phase } = state;
-  pill.dataset.phase = state.message && phase === 'idle' ? 'message' : phase;
+  const { phase, message } = state;
+  // a message comes over the work on other dictations, which goes on behind it
+  pill.dataset.phase = message ? 'message' : phase;
   if (phase !== 'idle' && phase !== 'recording') phaseLabel.textContent = strings[phase];
-  if (state.message) [messageWhat.textContent, messageWhy.textContent] = messageLines(state.message, strings);
+  if (message) [messageWhat.textContent, messageWhy.textContent] = messageLines(message, strings);
+  pill.toggleAttribute('data-brief', message?.step === 'cancelled');
+  again.hidden = !message?.button;
+  if (message?.button) again.textContent = strings.button[message.button];
+  quiet.textContent = strings.noSound;
   cancel.setAttribute('aria-label', strings.cancel);
   finish.setAttribute('aria-label', strings.finish);
 }
@@ -39,22 +56,28 @@ function onState(next: DictationState) {
   if (next.phase === 'recording') meter.start();
   else meter.stop();
 
-  clearTimeout(messageTimer);
-  if (next.message) {
-    messageTimer = window.setTimeout(() => onState({ ...state, message: null }), MESSAGE_SECONDS * 1000);
-  }
+  clearTimeout(quietTimer);
+  delete pill.dataset.quiet;
+  if (next.phase === 'recording') quietTimer = window.setTimeout(() => (pill.dataset.quiet = ''), QUIET_MS);
   render();
 }
 
 on('dictation-state', onState);
-on('dictation-level', (level) => meter.push(level));
+on('dictation-level', (level) => {
+  meter.push(level);
+  if (level === 0) return;
+  // the microphone works; from here on, silence is only the user thinking
+  clearTimeout(quietTimer);
+  delete pill.dataset.quiet;
+});
 
 // The window never takes focus, so clicks are the only way in.
 cancel.addEventListener('click', () => void cancelDictation());
 finish.addEventListener('click', () => void finishDictation());
+again.addEventListener('click', () => void takeBackDictation());
 
 onLangSaved((lang) => {
-  strings = capsuleStrings(lang);
+  strings = messageStrings(lang);
   render();
 });
 render();

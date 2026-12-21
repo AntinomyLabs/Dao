@@ -42,17 +42,28 @@ let recorded = 0;
 let phase: Phase = 'idle';
 let levelTimer = 0;
 let finished = 0;
+let messageTimer = 0;
+// `?fail`: recognition fails until Retry; `?mute`: the microphone gives no sound
+const fails = location.search.includes('fail');
+const mute = location.search.includes('mute');
+let atHand: HistoryItem | null = null;
 
 function setPhase(next: Phase, message: CapsuleMessage | null = null) {
   phase = next;
+  clearTimeout(messageTimer);
+  if (message) messageTimer = window.setTimeout(() => setPhase('idle'), message.button ? 6000 : 3200);
   emit('dictation-state', { phase, message } satisfies DictationState);
 }
+
+const say = (message: Partial<CapsuleMessage> & Pick<CapsuleMessage, 'step'>) =>
+  setPhase('idle', { cause: 'none', detail: '', button: null, saved: false, ...message });
 
 function startRecording() {
   setPhase('recording');
   let t = 0;
   levelTimer = window.setInterval(() => {
     t += 1;
+    if (mute) return emit('dictation-level', 0);
     // speech-like, as the real meter reads a voice: room noise around 0.2, syllables riding on
     // slower phrases above it, and pauses between phrases
     const phrase = Math.max(0, Math.sin(t / 9));
@@ -69,6 +80,32 @@ function stopRecording() {
 async function finish() {
   if (phase !== 'recording') return;
   stopRecording();
+  if (mute) return say({ step: 'silent' });
+  const item: HistoryItem = {
+    id: `h${Date.now()}`,
+    at: Date.now(),
+    text: '',
+    recognized: null,
+    app: 'Notes',
+    seconds: 3.4,
+    failed: { cause: 'network', detail: 'network error' },
+  };
+  if (!fails) return recognize(item);
+  setPhase('transcribing');
+  await wait(700);
+  atHand = item;
+  if (settings.saveHistory) put(item);
+  say({ step: 'recognition', ...item.failed, button: 'retry', saved: settings.saveHistory });
+}
+
+/** Adds a dictation, or replaces the attempt that failed. */
+function put(item: HistoryItem) {
+  const before = history.some((h) => h.id === item.id);
+  history = before ? history.map((h) => (h.id === item.id ? item : h)) : [item, ...history];
+  emit('dictation-done', item);
+}
+
+async function recognize(item: HistoryItem) {
   setPhase('transcribing');
   await wait(700);
   const polish = settings.afterRecognition !== 'asSpoken';
@@ -79,19 +116,13 @@ async function finish() {
   setPhase('inserting');
   await wait(150);
   const text = data.samples[history.length % data.samples.length];
-  const item: HistoryItem = {
-    id: `h${Date.now()}`,
-    at: Date.now(),
-    text,
-    recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null,
-    app: 'Notes',
-    seconds: 3.4,
-  };
-  if (settings.saveHistory) history = [item, ...history];
-  emit('dictation-done', item);
+  const done = { ...item, text, recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null, failed: null };
+  if (settings.saveHistory) put(done);
+  else emit('dictation-done', done);
   // every third one shows how the capsule carries a message
   finished += 1;
-  setPhase('idle', polish && finished % 3 === 0 ? { step: 'cleanup', cause: 'openrouterKey', detail: 'this is an OpenRouter key; Vercel AI Gateway needs its own' } : null);
+  if (polish && finished % 3 === 0) say({ step: 'cleanup', cause: 'openrouterKey' });
+  else setPhase('idle');
 }
 
 async function download(id: string) {
@@ -181,6 +212,10 @@ const commands: Record<string, (args: Args) => unknown> = {
   clear_history: () => {
     history = [];
   },
+  retry_dictation: async ({ id }) => {
+    const item = history.find((h) => h.id === id);
+    if (item) await recognize(item);
+  },
 
   get_dictionary: () => terms,
   add_term: ({ text }) => {
@@ -237,8 +272,14 @@ const commands: Record<string, (args: Args) => unknown> = {
   finish_dictation: () => finish(),
   cancel_dictation: () => {
     stopRecording();
-    setPhase('idle');
+    atHand = { id: `h${Date.now()}`, at: Date.now(), text: '', recognized: null, app: 'Notes', seconds: 3.4, failed: null };
+    say({ step: 'cancelled', button: 'undo' });
   },
+  take_back_dictation: () => {
+    if (atHand) void recognize(atHand);
+    atHand = null;
+  },
+  set_interface_language: () => {},
 };
 
 /** As the Rust side does: another language model service brings its own address and model. */

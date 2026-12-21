@@ -20,7 +20,7 @@ pub use presets::{OPENAI_FALLBACK, OPENAI_FAMILIES, OPENROUTER_FALLBACK, OPENROU
 
 /// Below this a press was probably accidental: nothing is uploaded and nothing is recognized.
 const MIN_SECONDS: f32 = 0.3;
-/// The longest a recognition may take; past it the app falls back to on-device text.
+/// The longest a short recognition may take. A long recording gets more, see [`time_limit`].
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// For the key checks, which upload nothing.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +30,27 @@ const NO_KEY: &str = "no API key";
 fn require_key(api_key: &str) -> Result<&str, RecognitionError> {
     let key = api_key.trim();
     if key.is_empty() { Err(RecognitionError::Setup(NO_KEY.into())) } else { Ok(key) }
+}
+
+/// How long to wait for the text of `audio`: long recordings take longer to upload and to
+/// recognize (three minutes took 8.5 s on a good connection), so the limit grows with them.
+fn time_limit(audio: &Audio) -> Duration {
+    TIMEOUT + Duration::from_secs_f32(audio.seconds() / 4.0)
+}
+
+/// A recording as it is uploaded, with the name services know its format by.
+struct Encoded {
+    bytes: Vec<u8>,
+    format: &'static str,
+}
+
+/// As FLAC, which loses nothing in about half the bytes, or as WAV for services that
+/// may not take FLAC.
+fn encode(audio: &Audio, takes_flac: bool) -> Encoded {
+    match audio.to_flac().filter(|_| takes_flac) {
+        Some(bytes) => Encoded { bytes, format: "flac" },
+        None => Encoded { bytes: audio.to_wav(), format: "wav" },
+    }
 }
 
 fn too_short(audio: &Audio) -> bool {
@@ -64,6 +85,21 @@ mod tests {
     fn accidental_taps_are_too_short_to_send() {
         assert!(too_short(&Audio::new(vec![0.0; 1_600])));
         assert!(!too_short(&Audio::new(vec![0.0; 16_000])));
+    }
+
+    #[test]
+    fn a_longer_recording_may_take_longer() {
+        let seconds = |n: usize| time_limit(&Audio::new(vec![0.0; n * 16_000])).as_secs();
+        assert_eq!((seconds(0), seconds(20), seconds(600)), (15, 20, 165));
+    }
+
+    #[test]
+    fn recordings_go_as_flac_where_it_is_taken() {
+        let audio = Audio::new(vec![0.1; 16_000]);
+        let flac = encode(&audio, true);
+        assert_eq!((&flac.bytes[..4], flac.format), (&b"fLaC"[..], "flac"));
+        let wav = encode(&audio, false);
+        assert_eq!((&wav.bytes[..4], wav.format), (&b"RIFF"[..], "wav"));
     }
 
     #[test]

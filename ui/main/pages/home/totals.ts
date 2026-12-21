@@ -14,7 +14,8 @@ export function countWords(text: string) {
   return cjk + rest;
 }
 
-export function totals(items: HistoryItem[]) {
+export function totals(all: HistoryItem[]) {
+  const items = all.filter((item) => !item.failed);
   let words = 0;
   let seconds = 0;
   for (const item of items) {

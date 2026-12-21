@@ -1,17 +1,40 @@
 //! What the capsule says after a dictation that did not go as planned: which step, what came of
-//! it, and why. The capsule words it in the interface language and says where to fix it, so a
-//! problem is found by its step ("recognition", "cleanup"), not by a service's name.
+//! it, why, and the button that puts it right. The capsule words it in the interface language
+//! and says where to fix it, so a problem is found by its step ("recognition", "cleanup"), not
+//! by a service's name.
 
-use serde::Serialize;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
 
 /// Field names match `CapsuleMessage` in ui/shared/api.ts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub step: Step,
+    #[serde(flatten)]
+    pub why: Why,
+    pub button: Option<Button>,
+    /// The recording is in History, where it can be recognized again at any time.
+    pub saved: bool,
+}
+
+/// Why a step failed. Kept with a failed dictation in History too.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Why {
     pub cause: Cause,
     /// The service's or our own words in English, for causes the capsule has no words for.
     pub detail: String,
+}
+
+/// The button next to the message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Button {
+    /// Brings back what was just cancelled.
+    Undo,
+    /// Recognizes the same recording again.
+    Retry,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -25,9 +48,17 @@ pub enum Step {
     NoSpeech,
     /// No field to type into: the text is on the clipboard.
     Copied,
+    /// The text could be neither typed nor copied.
+    NotTyped,
+    /// The user cancelled.
+    Cancelled,
+    /// The microphone could not be opened: nothing was recorded.
+    Microphone,
+    /// The microphone was open and gave no sound at all.
+    Silent,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Cause {
     NoKey,
@@ -46,19 +77,51 @@ pub enum Cause {
     Notice,
     Timeout,
     Network,
-    /// See `detail`.
-    Other,
+    NoMicrophone,
+    /// The system does not let Dao use the microphone.
+    MicrophoneNotAllowed,
     /// The step says it all.
     None,
+    /// See `detail`. Also any cause a later version may have saved in History.
+    #[serde(other)]
+    Other,
 }
 
 impl Message {
     pub fn new(step: Step, detail: &str) -> Self {
-        Self { step, cause: cause_of(detail), detail: detail.to_owned() }
+        Self::because(step, Why { cause: cause_of(detail), detail: detail.to_owned() })
     }
 
     pub fn plain(step: Step) -> Self {
-        Self { step, cause: Cause::None, detail: String::new() }
+        Self::because(step, Why { cause: Cause::None, detail: String::new() })
+    }
+
+    pub fn because(step: Step, why: Why) -> Self {
+        Self { step, why, button: None, saved: false }
+    }
+
+    pub fn cancelled() -> Self {
+        Self::plain(Step::Cancelled).with(Button::Undo)
+    }
+
+    pub fn with(self, button: Button) -> Self {
+        Self { button: Some(button), ..self }
+    }
+
+    /// How long the capsule shows it: long enough to read, and to reach for its button.
+    pub fn lasts(&self) -> Duration {
+        Duration::from_millis(match self.button {
+            None => 3_200,
+            Some(Button::Undo) => 5_000,
+            Some(Button::Retry) => 8_000,
+        })
+    }
+}
+
+impl Why {
+    /// The user has to change something before trying again can help.
+    pub fn needs_a_fix(&self) -> bool {
+        !matches!(self.cause, Cause::Timeout | Cause::Network | Cause::Other | Cause::None)
     }
 }
 
@@ -88,6 +151,8 @@ fn cause_of(detail: &str) -> Cause {
         Cause::Timeout
     } else if has(&["network error"]) {
         Cause::Network
+    } else if has(&["no microphone"]) {
+        Cause::NoMicrophone
     } else {
         Cause::Other
     }
@@ -99,7 +164,7 @@ mod tests {
 
     #[test]
     fn the_cause_is_read_from_the_reasons_given() {
-        let cause = |detail| Message::new(Step::Cleanup, detail).cause;
+        let cause = |detail| Message::new(Step::Cleanup, detail).why.cause;
         assert_eq!(cause("this is an OpenRouter key; Vercel AI Gateway needs its own"), Cause::OpenrouterKey);
         assert_eq!(cause("no API key"), Cause::NoKey);
         assert_eq!(cause("API key rejected"), Cause::KeyRejected);
@@ -111,6 +176,7 @@ mod tests {
         assert_eq!(cause("Read the note on online services in Settings first"), Cause::Notice);
         assert_eq!(cause("timed out"), Cause::Timeout);
         assert_eq!(cause("network error"), Cause::Network);
+        assert_eq!(cause("no microphone found"), Cause::NoMicrophone);
         assert_eq!(cause("HTTP 503: overloaded"), Cause::Other);
     }
 
@@ -119,7 +185,25 @@ mod tests {
         let json = serde_json::to_value(Message::new(Step::Recognition, "API key rejected")).unwrap();
         assert_eq!(
             json,
-            serde_json::json!({"step": "recognition", "cause": "keyRejected", "detail": "API key rejected"})
+            serde_json::json!({
+                "step": "recognition", "cause": "keyRejected", "detail": "API key rejected",
+                "button": null, "saved": false,
+            })
         );
+        assert_eq!(serde_json::to_value(Message::cancelled()).unwrap()["button"], "undo");
+    }
+
+    #[test]
+    fn history_from_a_later_version_can_still_be_read() {
+        let why = |json| serde_json::from_str::<Why>(json).unwrap().cause;
+        assert_eq!(why(r#"{"cause": "timeout", "detail": "timed out"}"#), Cause::Timeout);
+        assert_eq!(why(r#"{"cause": "somethingNew", "detail": "words"}"#), Cause::Other);
+    }
+
+    #[test]
+    fn only_trouble_that_passes_is_worth_another_try() {
+        let needs_a_fix = |detail| Message::new(Step::Recognition, detail).why.needs_a_fix();
+        assert!(needs_a_fix("API key rejected") && needs_a_fix("no credits left"));
+        assert!(!needs_a_fix("timed out") && !needs_a_fix("network error") && !needs_a_fix("HTTP 503: overloaded"));
     }
 }

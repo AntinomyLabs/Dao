@@ -39,6 +39,9 @@ impl Failure {
         };
         match status {
             401 => Some("API key rejected"),
+            // OpenRouter sets credit aside for each request under way, so two at once can pass a
+            // small limit that has room for both. It clears as soon as the other one is done.
+            402 if message.contains("in-flight") => None,
             402 => Some("no credits left"),
             // OpenAI's way of saying there is no credit; other 429s are rate limits.
             429 if message.contains("exceeded your current quota") => Some("no credits left"),
@@ -110,6 +113,14 @@ mod tests {
         let reason = |code, body| status(code, body).setup_reason();
         assert_eq!(reason(401, r#"{"error":{"message":"Incorrect API key provided"}}"#), Some("API key rejected"));
         assert_eq!(reason(402, r#"{"error":{"message":"Insufficient credits"}}"#), Some("no credits left"));
+        assert_eq!(
+            reason(
+                402,
+                r#"{"error":{"message":"This request would exceed your available credits given your current in-flight requests."}}"#
+            ),
+            None,
+            "it passes once the other request is done"
+        );
         assert_eq!(
             reason(
                 429,

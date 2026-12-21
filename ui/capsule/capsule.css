@@ -67,7 +67,7 @@ body {
 /* ---------- the middle: meter, phase or message ---------- */
 .middle { position: relative; flex: 1; min-width: 0; height: 100%; }
 .meter { position: absolute; left: 0; top: 6px; width: 100%; height: calc(100% - 12px); display: block; }
-.phase, .message { position: absolute; inset: 0; display: none; align-items: center; margin: 0; }
+.phase, .message, .quiet { position: absolute; inset: 0; display: none; align-items: center; margin: 0; }
 
 .phase { justify-content: center; gap: 2px; white-space: nowrap; }
 .phase span { margin-right: 4px; animation: rise 0.3s ease-out; }
@@ -95,12 +95,36 @@ body {
 .message .what, .message .why { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .message .why { color: var(--mute); }
 .message .why:empty { display: none; }
+/* Undo or Retry, at the end of a message */
+.again {
+  flex: none;
+  display: none;
+  height: 26px;
+  margin-right: 5px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--fg);
+  color: var(--bg);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.2s, transform 0.2s var(--spring);
+}
+.again:hover { background: #fff; }
+.again:active { transform: scale(0.94); }
+
+/* recording, and the microphone has given no sound at all */
+.quiet { justify-content: center; color: var(--warn); white-space: nowrap; animation: rise 0.3s ease-out; }
 @keyframes blink { 50% { opacity: 0; } }
 
 /* ---------- what each phase shows ---------- */
 /* recording: the meter between ✕ and ✓ */
 .meter { visibility: hidden; }
 [data-phase="recording"] .meter { visibility: visible; }
+[data-phase="recording"][data-quiet] .meter { visibility: hidden; }
+[data-phase="recording"][data-quiet] .quiet { display: flex; }
 /* transcribing, polishing, inserting: the phase and ✕, a little narrower; ✓ keeps its place so the label stays centred */
 .pill:not([data-phase="recording"]) .finish { visibility: hidden; }
 [data-phase="transcribing"], [data-phase="polishing"], [data-phase="inserting"] { width: 150px; }
@@ -109,9 +133,11 @@ body {
 [data-phase="inserting"] .phase { display: flex; }
 /* message: the text alone, the pill opened up to two lines */
 [data-phase="message"] { width: 304px; height: 46px; border-radius: 23px; }
+[data-phase="message"][data-brief] { width: 164px; height: 36px; border-radius: 18px; }
 [data-phase="message"] .key { display: none; }
 [data-phase="message"] .message { display: flex; }
+[data-phase="message"] .again:not([hidden]) { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill, .pill:not([data-phase="idle"]), .phase span, .message, .phase i { animation: none; transition: none; }
+  .pill, .pill:not([data-phase="idle"]), .phase span, .message, .quiet, .phase i { animation: none; transition: none; }
 }

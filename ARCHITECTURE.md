@@ -22,12 +22,20 @@ hotkey ──► stop
             ├─ clean up with a language model (optional)     cloud::llm + dictation::{prompt, check}
             ├─ insert into the field (paste)                 platform::insert
             ├─ save to history                               app::stores
+            │   (a recording that was not recognized is kept there, to try again)
             └─ watch the field for the user's corrections    app::learning + dictation::learning
                 (up to 45 s; a replaced word is offered for the dictionary)
 ```
 
-The session runs on its own thread as plain sequential code (`app/src/session.rs`). Nothing on
-that path waits on the UI.
+Starting and stopping run on one thread, and turning a recording into text on another, as plain
+sequential code (`app/src/session`). Nothing on that path waits on the UI. The next recording can
+start while the last is still being worked on; the texts go in one at a time, in the order
+spoken (`session/line.rs` holds these rules, with tests).
+
+A recording is let go only when its text is in, or the user has had the chance to bring it back:
+a cancelled one stays in memory while the capsule offers Undo, and a failed one goes to History
+with a Retry button. A failure that comes soon and may pass, such as a broken connection, is
+tried once more before anyone hears of it.
 
 ## Where things live
 
@@ -36,11 +44,11 @@ that path waits on the UI.
 | `crates/dictation` | Pure logic: context from the screen, prompts, checks on the model's output, spelling fixes, learning from corrections. No I/O, fully unit-tested. | — |
 | `crates/speech` | Microphone capture, the `Recognizer` interface, on-device recognition, and Apple's own recognizer through a small Swift bridge (`apple/`, built by `build.rs` on macOS). | dictation |
 | `crates/cloud` | Online services: speech recognition (OpenAI, OpenRouter), language models, and their model lists. | dictation, speech |
-| `crates/platform` | The operating system: the hotkey, reading other apps, inserting text, permissions. One module per system. | dictation |
+| `crates/platform` | The operating system: the hotkey, reading other apps, inserting text, permissions, opening at login. One module per system. | dictation |
 | `app` | The Tauri app: settings and stores, the dictation session, windows, tray, commands for the UI. | all of the above |
 | `ui/main` | The main window (React): Home, History, Dictionary, Settings, About, first-run walkthrough. | `ui/shared` |
 | `ui/capsule` | The floating capsule (plain TypeScript, no framework, so it shows instantly). | `ui/shared` |
-| `ui/shared` | `api.ts` (every command and event, typed), the design tokens and fonts. | — |
+| `ui/shared` | `api.ts` (every command and event, typed), `messages.ts` (what the capsule and History say went wrong), the design tokens and fonts. | — |
 
 ## Adding things
 
@@ -52,7 +60,7 @@ that path waits on the UI.
 - **A model to suggest**: a family pattern such as `qwen/qwen*-flash` in the service's preset.
   Settings reads the service's own model list (`cloud::catalog`) and suggests the newest model
   of each family, so new versions need no update of Dao.
-- **An operating system**: one module under each of `platform::{hotkey, focus, insert, permissions}`.
+- **An operating system**: one module under each of `platform::{hotkey, focus, insert, permissions, login}`.
   The rest of the app calls the same functions on every system.
 - **A setting**: a field in `app/src/settings.rs` and the same field in `ui/shared/api.ts`.
 
