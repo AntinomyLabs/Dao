@@ -1,0 +1,48 @@
+/* ---------- Settings ---------- */
+.settings-tabs { margin-bottom: 24px; }
+
+/* an API key: label and state, then the field and its buttons, then the check */
+.key-form { display: grid; gap: 8px; padding: 14px 16px 16px; }
+.key-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.key-head label { font-weight: 500; }
+.key-optional { color: var(--text-3); font-weight: 400; }
+.key-input { display: flex; align-items: center; gap: 8px; }
+.key-input .input { flex: 1; }
+.key-input .btn { height: 34px; }
+.key-note { color: var(--text-3); font-size: 12.5px; }
+
+/* what a Check answered */
+.check-line { display: flex; align-items: flex-start; gap: 8px; color: var(--text); font-size: 12.5px; text-wrap: pretty; }
+.check-line .lucide { margin-top: 1px; }
+.check-line.ok .lucide { color: var(--ok); }
+.check-line.bad .lucide { color: var(--bad); }
+.row-text .check-line { margin-top: 8px; }
+
+/* the language model: room for model ids like deepseek/deepseek-v4.1-flash-fast */
+.llm :is(.select, .input.wide) { width: 280px; }
+
+/* on-device models */
+.model .row-text h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.model .row-text p.model-note { color: var(--text-3); }
+.model-progress { display: flex; align-items: center; gap: 10px; color: var(--text-2); font-size: 12.5px; }
+.model-progress .num { min-width: 3ch; text-align: right; }
+
+/* a warning that opens a card */
+.card-warning {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 16px;
+  border-radius: var(--r-card) var(--r-card) 0 0;
+  background: rgba(240, 192, 76, 0.08);
+  color: var(--warn);
+  font-size: 13px;
+}
+
+/* the dictation key: its key caps, or a gently pulsing line while the next keys are recorded */
+.hotkey-caps { display: inline-flex; align-items: center; gap: 4px; }
+.hotkey-caps .kbd { height: 26px; margin: 0; padding: 0 10px; font-size: 12.5px; }
+.hotkey-listening { color: var(--text-2); font-size: 12.5px; white-space: nowrap; animation: breathe 1.8s ease-in-out infinite; }
+
+/* the prompt for Dictate */
+.prompt-actions { justify-content: flex-end; margin-top: 12px; }

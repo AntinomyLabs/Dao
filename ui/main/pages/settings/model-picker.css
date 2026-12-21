@@ -1,0 +1,86 @@
+/* ---------- a model from the service's own list ---------- */
+
+/* the button: the model's name over its id, in a field like the others */
+.picker-button {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 280px;
+  min-height: 42px;
+  padding: 5px 10px 5px 12px;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-field);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--fast), background-color var(--fast), box-shadow var(--fast);
+}
+.picker-button:hover { border-color: rgba(255, 255, 255, 0.16); }
+.picker-button:focus-visible, .picker-button[aria-expanded="true"] {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.28);
+  background-color: rgba(255, 255, 255, 0.06);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.06);
+}
+.picker-button > .lucide { width: 15px; height: 15px; color: var(--text-2); }
+.picker-current { display: grid; flex: 1; min-width: 0; }
+.picker-name, .picker-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-name { font-size: 13px; font-weight: 500; line-height: 1.4; }
+.picker-id { color: var(--text-3); font: 11.5px/1.4 var(--mono); }
+/* an id alone: no name in the list, or no list */
+.picker-current > .picker-id:only-child { color: var(--text); font-size: 12.5px; }
+.picker-current > .picker-id.unset { color: var(--text-3); font-family: var(--sans); font-size: 13px; }
+.picker-name.mono { font: 500 12.5px/1.4 var(--mono); }
+
+/* the list, over everything; placed by ModelPicker */
+.picker-pop {
+  inset: auto;
+  width: min(440px, calc(100vw - 24px));
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--hair-2);
+  border-radius: 14px;
+  background: rgba(24, 25, 27, 0.98);
+  box-shadow: 0 24px 60px -18px rgba(0, 0, 0, 0.75);
+  color: var(--text);
+}
+.picker-pop:popover-open { display: flex; flex-direction: column; animation: picker-in 180ms var(--ease); }
+@keyframes picker-in { from { opacity: 0; transform: scale(0.98); } }
+
+.picker-search { flex: none; padding: 8px; border-bottom: 1px solid var(--hair); }
+.picker-search > .lucide { left: 19px; }
+.picker-search > .input { height: 32px; }
+.picker-list { flex: 1 1 auto; min-height: 0; padding: 2px 6px 6px; overflow-y: auto; overscroll-behavior: contain; }
+
+.picker-group { display: flex; justify-content: space-between; gap: 12px; padding: 10px 10px 4px; color: var(--text-3); font-size: 11.5px; font-weight: 500; }
+.picker-option {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+}
+.picker-option[data-active] { background: var(--tint-2); }
+.picker-option > .lucide { width: 14px; height: 14px; margin-top: 2px; color: var(--text-2); }
+.picker-option > .picker-check { color: var(--text); stroke-width: 2.5; }
+.picker-text { display: grid; min-width: 0; }
+.picker-title { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.picker-option .picker-id { font-size: 11px; }
+.picker-note { margin-top: 2px; color: var(--text-2); font-size: 12px; line-height: 1.45; text-wrap: pretty; }
+.picker-price { padding-top: 1px; color: var(--text-2); font-size: 12px; white-space: nowrap; }
+.pill.picker-badge { flex: none; height: 18px; padding: 0 7px; font-size: 11px; }
+.picker-option.typed { grid-template-columns: 14px minmax(0, 1fr); }
+.picker-option.typed .picker-title { display: block; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.picker-more { padding: 8px 10px 4px; color: var(--text-3); font-size: 12px; }
+
+/* under the row: how fresh the list is, and a model the service no longer lists */
+.list-status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-top: 6px; color: var(--text-3); font-size: 12px; }
+.text-btn { appearance: none; padding: 0; border: 0; background: none; color: var(--text-2); font: inherit; font-weight: 500; cursor: pointer; }
+.text-btn:hover:not(:disabled) { color: var(--text); }
+.text-btn:disabled { cursor: progress; }
+.row-hint.model-gone { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }

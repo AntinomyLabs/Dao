@@ -1,19 +1,45 @@
 // The one place the UI talks to the Rust side. Every command and event is typed here and
 // matches app/src/commands.rs and app/src/events.rs; JSON fields are camelCase on both sides.
 
-import { invoke } from '@tauri-apps/api/core';
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
+
+// In a plain browser (`npx vite`) there is no Rust side: calls go to an in-memory mock so the UI
+// can be previewed. The mock is a separate chunk, loaded only there.
+export const inBrowserPreview = !('__TAURI_INTERNALS__' in window);
+const mock = inBrowserPreview ? import('./mock') : null;
+
+function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  return mock ? mock.then((m) => m.invoke<T>(command, args ?? {})) : tauriInvoke<T>(command, args);
+}
+
+function listen<T>(event: string, handler: (e: { payload: T }) => void): Promise<UnlistenFn> {
+  return mock ? mock.then((m) => m.listen<T>(event, handler)) : tauriListen<T>(event, handler);
+}
 
 // ---------- settings ----------
 
 export type Language = 'en' | 'zh-CN' | 'zh-TW' | 'ja' | 'ko';
-/** Who turns speech into text: a model on this computer, or an online service. */
-export type RecognitionProvider = 'local' | 'openai' | 'openrouter';
+/**
+ * Who turns speech into text: a model downloaded to this computer, the system's own recognizer
+ * (macOS 26 and later, see AppInfo.appleSpeech), or an online service.
+ */
+export type RecognitionProvider = 'local' | 'apple' | 'openai' | 'openrouter';
 /** What happens to the recognized text before it is inserted. */
-export type AfterRecognition = 'asSpoken' | 'dictate' | 'style';
-export type LlmProvider = 'openrouter' | 'openai' | 'deepseek' | 'inferenceNet' | 'custom';
+export type AfterRecognition = 'asSpoken' | 'dictate';
+/** Ids from listLlmProviders(). 'local' is a model on this computer (Ollama, LM Studio). */
+export type LlmProvider = 'openrouter' | 'vercel' | 'openai' | 'deepseek' | 'inferenceNet' | 'local' | 'custom';
 /** A modifier key pressed and released on its own starts and stops dictation. */
-export type Hotkey = 'rightAlt' | 'rightCtrl' | 'rightShift';
+/**
+ * What starts and stops dictation, as the Rust side writes it:
+ * - a modifier tapped on its own: 'rightAlt' | 'leftAlt' | 'rightCmd' | 'leftCmd' | 'rightCtrl'
+ *   | 'leftCtrl' | 'rightShift' | 'leftShift' | 'fn' (Alt is Option on a Mac, Cmd is the
+ *   Windows key on Windows and Super on Linux);
+ * - or a key combination, modifiers first in the order Ctrl, Opt, Shift, Cmd, Fn, then the key:
+ *   'Shift+Cmd+Space', 'Ctrl+Opt+D', 'F5'. Either side of a modifier counts.
+ * Get a new one from recordHotkey(), then save it like any setting.
+ */
+export type Hotkey = string;
 
 export interface Settings {
   language: Language;
@@ -25,11 +51,11 @@ export interface Settings {
   localModel: string;
   /** Any OpenRouter speech-to-text model id. */
   openRouterModel: string;
-  /** Read words from the front window to fix their spelling (stays on this computer). */
+  /** Any OpenAI speech-to-text model id. */
+  openAiModel: string;
+  /** Read words from the front window to fix their spelling; with online recognition some go along as hints. */
   useWindowWords: boolean;
   afterRecognition: AfterRecognition;
-  /** Style id, used when afterRecognition is 'style'. */
-  activeStyle: string;
   /** Dictate: casual in chat, full sentences in email, minimal changes in code. */
   matchAppTone: boolean;
   /** Send up to 400 characters before and 120 after the cursor to the language model. */
@@ -44,8 +70,15 @@ export interface Settings {
   keepClipboardWithoutTarget: boolean;
   saveHistory: boolean;
   launchAtLogin: boolean;
+  /** The user's own cleanup prompt for Dictate; empty for the built-in one (getDefaultPrompt()). */
+  dictatePrompt: string;
   /** The first-run walkthrough was finished or skipped. */
   onboarded: boolean;
+  /**
+   * The user read and accepted, once, the note on online services. Until then the Rust side
+   * sends nothing online, so the UI shows the note before anything online is chosen.
+   */
+  cloudNoticeAccepted: boolean;
 }
 
 export const getSettings = () => invoke<Settings>('get_settings');
@@ -107,27 +140,28 @@ export interface Term {
   id: string;
   /** Spelled the way it should come out, e.g. "PostgreSQL" or "王建国". */
   text: string;
+  /** How recognition got it wrong before ("polerceco"); written as `text` whenever heard again. */
+  heard: string[];
 }
 
 export const getDictionary = () => invoke<Term[]>('get_dictionary');
 export const addTerm = (text: string) => invoke<Term>('add_term', { text });
 export const removeTerm = (id: string) => invoke<void>('remove_term', { id });
 
-// ---------- styles ----------
-
-export interface Style {
+/** A word the user corrected by hand after a dictation, offered for the dictionary. */
+export interface Suggestion {
   id: string;
-  name: string;
-  description: string;
-  /** The system prompt sent to the language model. */
-  prompt: string;
-  /** The prompt differs from the built-in one. */
-  edited: boolean;
+  heard: string;
+  written: string;
+  /** How many times the user made this correction. */
+  times: number;
 }
 
-export const getStyles = () => invoke<Style[]>('get_styles');
-export const saveStylePrompt = (id: string, prompt: string) => invoke<Style>('save_style_prompt', { id, prompt });
-export const resetStyle = (id: string) => invoke<Style>('reset_style', { id });
+/** Waiting suggestions, newest first. */
+export const getSuggestions = () => invoke<Suggestion[]>('get_suggestions');
+/** Takes a suggestion into the dictionary; answers with the whole dictionary. */
+export const acceptSuggestion = (id: string) => invoke<Term[]>('accept_suggestion', { id });
+export const dismissSuggestion = (id: string) => invoke<void>('dismiss_suggestion', { id });
 
 // ---------- on-device recognition models ----------
 
@@ -154,8 +188,97 @@ export const listInputDevices = () => invoke<string[]>('list_input_devices');
 export interface AppInfo {
   version: string;
   platform: 'macos' | 'windows' | 'linux';
+  /** The system's own recognizer is there (macOS 26 and later): offer 'apple'. */
+  appleSpeech: boolean;
 }
 export const getAppInfo = () => invoke<AppInfo>('get_app_info');
+
+/**
+ * Listens for the next key or keys the user presses, for up to 10 seconds, and returns the
+ * hotkey without saving it; null when they pressed Escape or nothing. The current hotkey is off
+ * meanwhile. Rejects with the reason a combination cannot be used: 'needsModifier' (a plain key
+ * would take over typing; F-keys are fine), 'escape', 'mouseButton', 'modifiersOnly'.
+ */
+export const recordHotkey = () => invoke<Hotkey | null>('record_hotkey');
+
+/** The built-in cleanup prompt, to show and to go back to. */
+export const getDefaultPrompt = () => invoke<string>('get_default_prompt');
+
+/** A language model service, as cloud::llm::PROVIDERS describes it. */
+export interface LlmService {
+  id: LlmProvider;
+  name: string;
+  /** Empty for Custom, where the user enters one. */
+  baseUrl: string;
+  /**
+   * The model set when this service is chosen, before its list was read. Empty for Local and
+   * Custom. It may be retired since: the list's `suggested[0]` is the current default.
+   */
+  fallbackModel: string;
+  note: string;
+  /** False for Local and Custom: the key may stay empty. */
+  needsKey: boolean;
+  /** Its model list is public and read without the key (OpenRouter, Vercel). */
+  publicList: boolean;
+}
+export const listLlmProviders = () => invoke<LlmService[]>('list_llm_providers');
+
+// ---------- the services' own model lists ----------
+
+/** One model in a service's list, as cloud::catalog::CatalogModel describes it. */
+export interface CatalogModel {
+  id: string;
+  /** The service's name for it, e.g. "Qwen: Qwen3.8 Flash"; the id when it gives none. */
+  name: string;
+  /** US dollars per million tokens sent / received (language models); null when not listed. */
+  priceIn: number | null;
+  priceOut: number | null;
+  /** US dollars per minute of audio (speech models); null when not listed or unclear. */
+  pricePerMinute: number | null;
+  /** The service says no provider of this model trains on what it is sent (only Vercel says). */
+  noTraining: boolean;
+  /**
+   * Set on suggested models: the family pattern it is the newest of, e.g. 'qwen/qwen*-asr-1.7b'
+   * (see OPENROUTER_FAMILIES in crates/cloud/src/transcription/presets.rs), and an English note
+   * that holds for the family ('' for language model families). The window may word the note
+   * itself, keyed by the pattern.
+   */
+  family: string | null;
+  note: string;
+  /** Seconds since 1970 when the service added it; 0 when it does not say. */
+  created: number;
+  /**
+   * Speech models: whether it takes words to listen for (OpenRouter's `keyterms`), which is how
+   * the names and terms on screen reach recognition. null when the service does not say
+   * (language models, OpenAI's own list).
+   */
+  wordHints: boolean | null;
+}
+
+/**
+ * A service's model list. Read from the service when the kept copy is over six hours old or
+ * `refresh` is asked, kept otherwise. When the service could not be asked, `error` says why
+ * and the models are the last list read (or none). `error` is 'noKey' when the service shows its
+ * list only with a key and none is saved; otherwise an English reason such as 'network error'.
+ */
+export interface ModelList {
+  /** Ids to suggest, best first: the newest model of each family Dao suggests. */
+  suggested: string[];
+  /** Every usable model, newest first. Hundreds for OpenRouter and Vercel. */
+  models: CatalogModel[];
+  /** When it was read, seconds since 1970; null when there is no list. */
+  fetchedAt: number | null;
+  error: string | null;
+}
+
+/**
+ * The models of the service chosen in the settings: 'languageModel' for Dictate's language
+ * model service (installed models for Local; Custom when its address offers a list),
+ * 'recognition' for online recognition (OpenRouter or OpenAI; an empty list for on-device).
+ * Only asks a service while Settings shows its list.
+ */
+export const listOnlineModels = (listFor: 'languageModel' | 'recognition', refresh = false) =>
+  invoke<ModelList>('list_online_models', { listFor, refresh });
 
 // ---------- dictation (the capsule's buttons and the Home page) ----------
 
@@ -169,8 +292,38 @@ export type Phase = 'idle' | 'recording' | 'transcribing' | 'polishing' | 'inser
 
 export interface DictationState {
   phase: Phase;
-  /** Shown in the capsule after insertion, e.g. why Dictate did not run. */
-  message: string | null;
+  /** Shown in the capsule when a dictation ends, when something did not go as planned. */
+  message: CapsuleMessage | null;
+}
+
+/**
+ * Which step of a dictation did not go as planned, and why, as app/src/session/message.rs
+ * sends it; the capsule words it in the interface language and says where to fix it.
+ * - step: 'recognition' (nothing was typed), 'cleanup' (typed as recognized), 'noSpeech',
+ *   'copied' (no field to type into: the text is on the clipboard).
+ * - cause: 'noKey' | 'keyRejected' | 'openrouterKey' (an OpenRouter key saved for another
+ *   service) | 'noCredits' | 'spendingLimit' | 'modelNotAllowed' | 'mayTrain' (only providers
+ *   that may train on it serve the model) | 'noModel' | 'notice' (the
+ *   note on online services not read) | 'timeout' | 'network' | 'other' (see detail) | 'none'.
+ * - detail: the service's or the app's own words, in English.
+ */
+export interface CapsuleMessage {
+  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied';
+  cause:
+    | 'noKey'
+    | 'keyRejected'
+    | 'openrouterKey'
+    | 'noCredits'
+    | 'spendingLimit'
+    | 'modelNotAllowed'
+    | 'mayTrain'
+    | 'noModel'
+    | 'notice'
+    | 'timeout'
+    | 'network'
+    | 'other'
+    | 'none';
+  detail: string;
 }
 
 export interface Notice {
@@ -196,6 +349,10 @@ interface EventMap {
   'model-download': ModelDownload;
   /** Settings changed elsewhere, e.g. from the tray menu. */
   'settings-changed': Settings;
+  /** A permission changed, usually granted in the system settings. */
+  'permissions-changed': Permissions;
+  /** The waiting suggestions, after one was added, taken or dismissed. */
+  'suggestions-changed': Suggestion[];
 }
 
 export function on<K extends keyof EventMap>(event: K, handler: (payload: EventMap[K]) => void): Promise<UnlistenFn> {

@@ -27,6 +27,17 @@ impl Language {
         }
     }
 
+    /// Language and region, the form system recognizers take ("zh-CN", "en-US").
+    pub fn bcp47(self) -> &'static str {
+        match self {
+            Self::English => "en-US",
+            Self::SimplifiedChinese => "zh-CN",
+            Self::TraditionalChinese => "zh-TW",
+            Self::Japanese => "ja-JP",
+            Self::Korean => "ko-KR",
+        }
+    }
+
     pub fn is_chinese(self) -> bool {
         matches!(self, Self::SimplifiedChinese | Self::TraditionalChinese)
     }

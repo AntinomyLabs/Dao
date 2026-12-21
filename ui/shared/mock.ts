@@ -1,0 +1,262 @@
+// An in-memory stand-in for the Rust side, used only when the UI runs in a plain browser
+// (`npx vite`). It answers every command in api.ts and plays a whole dictation, so each page
+// and the capsule can be looked at without building the app.
+
+import type { CapsuleMessage, DictationState, HistoryItem, KeyName, ModelList, Phase, PermissionKind, Settings } from './api';
+import * as data from './mock-data';
+import * as lists from './mock-models';
+
+type Handler = (e: { payload: never }) => void;
+type Args = Record<string, unknown>;
+
+const listeners = new Map<string, Set<Handler>>();
+
+function emit(event: string, payload: unknown) {
+  listeners.get(event)?.forEach((h) => h({ payload: payload as never }));
+}
+
+export function listen<T>(event: string, handler: (e: { payload: T }) => void) {
+  const set = listeners.get(event) ?? new Set();
+  listeners.set(event, set);
+  set.add(handler as Handler);
+  return Promise.resolve(() => void set.delete(handler as Handler));
+}
+
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- state ----------
+
+let settings: Settings = { ...data.settings };
+let history: HistoryItem[] = [...data.history];
+let terms = data.terms.map((term) => ({ ...term, heard: [...term.heard] }));
+let suggestions = [...data.suggestions];
+const keys: Record<KeyName, boolean> = { openai: false, openrouter: true, llm: false };
+// as the Rust side does: OpenRouter for Dictate falls back to the key saved for recognition
+const llmKey = () => keys.llm || (settings.llmProvider === 'openrouter' && keys.openrouter);
+const permissions = { ...data.permissions };
+const models = data.models.map((m) => ({ ...m }));
+let recorded = 0;
+
+// ---------- a dictation, start to finish ----------
+
+let phase: Phase = 'idle';
+let levelTimer = 0;
+let finished = 0;
+
+function setPhase(next: Phase, message: CapsuleMessage | null = null) {
+  phase = next;
+  emit('dictation-state', { phase, message } satisfies DictationState);
+}
+
+function startRecording() {
+  setPhase('recording');
+  let t = 0;
+  levelTimer = window.setInterval(() => {
+    t += 1;
+    // speech-like, as the real meter reads a voice: room noise around 0.2, syllables riding on
+    // slower phrases above it, and pauses between phrases
+    const phrase = Math.max(0, Math.sin(t / 9));
+    const syllable = 0.5 + 0.5 * Math.sin(t / 1.7) * Math.sin(t / 2.9);
+    const noise = 0.18 + Math.random() * 0.05;
+    emit('dictation-level', Math.min(1, noise + phrase * syllable * (0.25 + Math.random() * 0.3)));
+  }, 33);
+}
+
+function stopRecording() {
+  clearInterval(levelTimer);
+}
+
+async function finish() {
+  if (phase !== 'recording') return;
+  stopRecording();
+  setPhase('transcribing');
+  await wait(700);
+  const polish = settings.afterRecognition !== 'asSpoken';
+  if (polish) {
+    setPhase('polishing');
+    await wait(900);
+  }
+  setPhase('inserting');
+  await wait(150);
+  const text = data.samples[history.length % data.samples.length];
+  const item: HistoryItem = {
+    id: `h${Date.now()}`,
+    at: Date.now(),
+    text,
+    recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null,
+    app: 'Notes',
+    seconds: 3.4,
+  };
+  if (settings.saveHistory) history = [item, ...history];
+  emit('dictation-done', item);
+  // every third one shows how the capsule carries a message
+  finished += 1;
+  setPhase('idle', polish && finished % 3 === 0 ? { step: 'cleanup', cause: 'openrouterKey', detail: 'this is an OpenRouter key; Vercel AI Gateway needs its own' } : null);
+}
+
+async function download(id: string) {
+  const model = models.find((m) => m.id === id);
+  if (!model) return;
+  const total = model.sizeMb * 1_000_000;
+  for (let received = 0; received < total; received += total / 40) {
+    emit('model-download', { id, received, total, done: false, error: null });
+    await wait(80);
+  }
+  model.installed = true;
+  emit('model-download', { id, received: total, total, done: true, error: null });
+}
+
+// ---------- the services' model lists ----------
+
+// each list was read three hours ago, until Refresh reads it again
+const readAt = new Map<string, number>();
+const noList = (error: string | null): ModelList => ({ suggested: [], models: [], fetchedAt: null, error });
+
+function kept(name: string, list: ModelList, refresh: boolean): ModelList {
+  if (refresh || !readAt.has(name)) readAt.set(name, Math.floor(Date.now() / 1000) - (refresh ? 0 : 3 * 3600));
+  // `?listfail`: the service cannot be reached, so the last list read is shown
+  const error = location.search.includes('listfail') ? 'network error' : null;
+  return { ...list, fetchedAt: readAt.get(name)!, error };
+}
+
+function modelList(listFor: string, refresh: boolean): ModelList {
+  if (listFor === 'recognition') {
+    if (settings.recognition === 'openrouter') return kept('speech openrouter', lists.openRouterSpeech, refresh);
+    if (settings.recognition === 'openai') return keys.openai ? kept('speech openai', lists.openAiSpeech, refresh) : noList('noKey');
+    return noList(null);
+  }
+  const provider = settings.llmProvider;
+  switch (provider) {
+    case 'openrouter':
+      return kept('llm openrouter', lists.openRouterLanguage, refresh);
+    case 'vercel':
+      return kept('llm vercel', lists.vercelLanguage, refresh);
+    // `?ollamaoff`: Ollama is not running
+    case 'local':
+      return location.search.includes('ollamaoff') ? noList('network error') : kept('llm local', lists.ollama, refresh);
+    case 'custom':
+      return noList(settings.llmBaseUrl ? 'HTTP 404' : 'the address must start with https:// (http:// only on this network)');
+    default:
+      return llmKey() ? kept(`llm ${provider}`, lists.keyedLanguage[provider], refresh) : noList('noKey');
+  }
+}
+
+// ---------- commands ----------
+
+const commands: Record<string, (args: Args) => unknown> = {
+  get_settings: () => settings,
+  update_settings: ({ patch }) => updateSettings(patch as Partial<Settings>),
+
+  get_key_status: () => ({ ...keys }),
+  set_key: ({ name, value }) => {
+    keys[name as KeyName] = value !== '';
+  },
+  check_language_model: async () => {
+    await wait(700);
+    return llmKey() ? { ok: true, message: `${settings.llmModel} answered in 0.6 s.` } : { ok: false, message: 'No key saved.' };
+  },
+  check_recognition_key: async ({ provider }) => {
+    if (provider === 'apple') {
+      await wait(1200);
+      return { ok: true, message: "Apple's recognizer is ready" };
+    }
+    await wait(600);
+    return keys[provider as KeyName] ? { ok: true, message: 'The key works.' } : { ok: false, message: 'No key saved.' };
+  },
+
+  get_permissions: () => ({ ...permissions }),
+  // As on a real system: the request returns at once, and the grant arrives later as an event,
+  // as if the user allowed it in the system settings.
+  request_permission: ({ kind }) => {
+    setTimeout(() => {
+      permissions[kind as PermissionKind] = 'granted';
+      emit('permissions-changed', { ...permissions });
+    }, 1500);
+  },
+
+  get_history: () => history,
+  delete_history_item: ({ id }) => {
+    history = history.filter((h) => h.id !== id);
+  },
+  clear_history: () => {
+    history = [];
+  },
+
+  get_dictionary: () => terms,
+  add_term: ({ text }) => {
+    const term = { id: `t${Date.now()}`, text: String(text), heard: [] };
+    terms = [...terms, term];
+    return term;
+  },
+  remove_term: ({ id }) => {
+    terms = terms.filter((t) => t.id !== id);
+  },
+  get_suggestions: () => suggestions,
+  accept_suggestion: ({ id }) => {
+    const taken = suggestions.find((s) => s.id === id);
+    suggestions = suggestions.filter((s) => s.id !== id);
+    if (taken) {
+      const term = terms.find((t) => t.text === taken.written);
+      if (term) term.heard = [...term.heard, taken.heard];
+      else terms = [...terms, { id: `t${Date.now()}`, text: taken.written, heard: [taken.heard] }];
+    }
+    emit('suggestions-changed', suggestions);
+    return terms.map((t) => ({ ...t }));
+  },
+  dismiss_suggestion: ({ id }) => {
+    suggestions = suggestions.filter((s) => s.id !== id);
+    emit('suggestions-changed', suggestions);
+  },
+
+
+  list_models: () => models.map((m) => ({ ...m })),
+  download_model: ({ id }) => {
+    void download(String(id));
+  },
+  delete_model: ({ id }) => {
+    const model = models.find((m) => m.id === id);
+    if (model) model.installed = false;
+  },
+
+  list_input_devices: () => data.devices,
+  get_app_info: () => data.appInfo,
+  // a tap the first time, a combination after that; `?badkey` gives keys that can't be used
+  record_hotkey: async () => {
+    await wait(1500);
+    if (location.search.includes('badkey')) throw 'needsModifier';
+    return recorded++ === 0 ? 'rightCmd' : 'Shift+Cmd+Space';
+  },
+  get_default_prompt: () => data.defaultPrompt,
+  list_llm_providers: () => data.llmServices,
+  list_online_models: async ({ listFor, refresh }) => {
+    await wait(600);
+    return modelList(String(listFor), refresh === true);
+  },
+
+  toggle_dictation: () => (phase === 'idle' ? startRecording() : finish()),
+  finish_dictation: () => finish(),
+  cancel_dictation: () => {
+    stopRecording();
+    setPhase('idle');
+  },
+};
+
+/** As the Rust side does: another language model service brings its own address and model. */
+function updateSettings(patch: Partial<Settings>): Settings {
+  const next = { ...settings, ...patch };
+  const service = data.llmServices.find((s) => s.id === next.llmProvider);
+  if (next.llmProvider !== settings.llmProvider && service) {
+    next.llmBaseUrl = patch.llmBaseUrl ?? service.baseUrl;
+    next.llmModel = patch.llmModel ?? service.fallbackModel;
+  }
+  settings = next;
+  return settings;
+}
+
+
+export async function invoke<T>(command: string, args: Args): Promise<T> {
+  const run = commands[command];
+  if (!run) throw new Error(`mock: no command ${command}`);
+  await wait(15);
+  return structuredClone(await run(args)) as T;
+}

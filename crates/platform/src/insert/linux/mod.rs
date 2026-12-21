@@ -1,0 +1,42 @@
+//! Linux: `arboard` for the clipboard, a uinput keyboard for the paste shortcut. Wayland lets
+//! no app raise another's window, so the target is not brought forward; the paste goes to
+//! whatever has focus, which is almost always still the field the user dictated into.
+
+mod clipboard;
+mod keyboard;
+
+use atspi::proxy::component::ComponentProxyBlocking;
+
+use crate::focus::FocusTarget;
+use crate::focus::linux::bus;
+pub(super) use clipboard::{holds, put_text, save_clipboard};
+
+/// Linux input methods (IBus, Fcitx) pass Ctrl+V through, so nothing is switched.
+pub(super) struct InputSwitch;
+
+impl InputSwitch {
+    pub(super) fn to_plain() -> InputSwitch {
+        InputSwitch
+    }
+
+    pub(super) fn restore(self) {}
+}
+
+pub(super) fn can_wait_here() -> bool {
+    true
+}
+
+pub(super) fn activate(_target: &FocusTarget) {}
+
+pub(super) fn refocus(target: &FocusTarget) {
+    let (Some(connection), Some(element)) = (bus::connection(), &target.handle.element) else {
+        return;
+    };
+    if let Some(component) = bus::proxy::<ComponentProxyBlocking>(&connection, element) {
+        let _ = component.grab_focus();
+    }
+}
+
+pub(super) fn press_paste(target: &FocusTarget) -> Result<(), String> {
+    keyboard::press_paste(&target.app_id)
+}

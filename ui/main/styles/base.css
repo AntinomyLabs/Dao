@@ -1,0 +1,160 @@
+/* ==========================================================================
+   Main window: colours, type and the parts every page shares. Quiet and
+   friendly: one sans face, sentence case, rounded cards floating on the dot
+   wall behind the window.
+   ========================================================================== */
+
+:root {
+  --top: 0px; /* height of the strip the window is dragged by */
+  --side: 208px;
+  --gap: 32px;
+
+  --text: #ececed;
+  --text-2: #9a9ca0;
+  --text-3: #66686c;
+  --ink: #0b0c0d; /* text on light fills */
+  --surface: #161719;
+  --surface-2: #1e1f22;
+  --hair: rgba(255, 255, 255, 0.06);
+  --hair-2: rgba(255, 255, 255, 0.09);
+  --tint: rgba(255, 255, 255, 0.06);
+  --tint-2: rgba(255, 255, 255, 0.1);
+  --card: rgba(18, 19, 21, 0.78);
+  --rec: #ff6b5b;
+
+  --r-card: 14px;
+  --r-field: 10px;
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --fast: 140ms;
+}
+/* macOS draws its window buttons over the page (overlay title bar) */
+:root[data-platform="macos"] { --top: 38px; }
+
+html, body, #root { height: 100%; }
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font: 13.5px/1.5 var(--sans);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+/* text worth copying stays selectable */
+input, textarea, .selectable { user-select: text; -webkit-user-select: text; cursor: auto; }
+:focus-visible { outline: 2px solid rgba(236, 236, 237, 0.55); outline-offset: 2px; }
+::selection { background: rgba(236, 236, 237, 0.25); color: var(--text); }
+a { color: inherit; }
+h1, h2, h3 { margin: 0; font-weight: 600; font-size: inherit; }
+ul, ol { margin: 0; padding: 0; list-style: none; }
+.lucide { flex: none; }
+
+.num { font-variant-numeric: tabular-nums; }
+.grow { flex: 1; }
+
+/* ---------- page heading ---------- */
+.page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 6px 0 22px; }
+.page-title { font-size: 26px; line-height: 1.2; letter-spacing: -0.02em; }
+.lead { max-width: 40em; margin-top: 6px; color: var(--text-2); text-wrap: pretty; }
+:root[lang^="zh"] .lead { line-height: 1.7; }
+
+/* ---------- sections: a small heading over a rounded card ---------- */
+.section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin: 26px 4px 8px; }
+.page-head + .section-head, .tab-panel > .section-head:first-child { margin-top: 0; }
+.section-head h2 { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.section-note { max-width: 46em; margin-top: 2px; color: var(--text-3); font-size: 12.5px; text-wrap: pretty; }
+.section-aside { flex: none; color: var(--text-3); font-size: 12.5px; }
+
+.card {
+  border: 1px solid var(--hair);
+  border-radius: var(--r-card);
+  background: var(--card);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+.card.pad { padding: 16px; }
+.list > * + * { border-top: 1px solid var(--hair); }
+
+/* ---------- one setting per row: what it does on the left, its control on the right ---------- */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 24px;
+  min-height: 56px;
+  padding: 12px 16px;
+}
+.row-text h3 { font-size: 13.5px; font-weight: 500; }
+.row-text p { max-width: 46em; margin-top: 2px; color: var(--text-2); font-size: 12.5px; text-wrap: pretty; }
+:root[lang^="zh"] .row-text p { line-height: 1.65; }
+.row-text .row-hint { display: block; margin-top: 6px; color: var(--warn); }
+.row-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+
+/* ---------- small rounded tags: In use, Edited, Allowed ---------- */
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill .lucide { width: 12px; height: 12px; stroke-width: 2.25; margin-left: -2px; }
+.pill.ok { background: rgba(126, 201, 143, 0.12); color: var(--ok); }
+.pill.warn { background: rgba(240, 192, 76, 0.12); color: var(--warn); }
+.pill.bad { background: rgba(230, 127, 127, 0.12); color: var(--bad); }
+
+/* ---------- a key on the keyboard ---------- */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  margin: 0 3px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--tint-2);
+  box-shadow: inset 0 0 0 1px var(--hair-2), inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+  color: var(--text);
+  font: 500 12px/1 var(--sans);
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+/* ---------- tinted notes: a permission is missing, history is off ---------- */
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 10px 10px 14px;
+  border: 1px solid var(--hair);
+  border-radius: var(--r-card);
+  background: rgba(255, 255, 255, 0.04);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  font-size: 13px;
+}
+.banner > p { flex: 1; text-wrap: pretty; }
+.banner > .lucide { color: var(--text-2); }
+.banner.warn { border-color: rgba(240, 192, 76, 0.16); background: rgba(240, 192, 76, 0.1); }
+.banner.warn > .lucide { color: var(--warn); }
+
+/* empty lists */
+.empty { display: grid; justify-items: center; gap: 10px; padding: 36px 16px; color: var(--text-3); text-align: center; }
+.empty .lucide { width: 22px; height: 22px; stroke-width: 1.5; }
+
+/* points with a small check, e.g. on privacy */
+.points { display: grid; gap: 10px; padding: 16px; color: var(--text-2); }
+.points li { display: flex; gap: 10px; max-width: 52em; text-wrap: pretty; }
+.points .lucide { margin-top: 3px; color: var(--ok); }
+:root[lang^="zh"] .points { line-height: 1.7; }
+
+/* scrollbars stay out of the way */
+* { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: rgba(255, 255, 255, 0.14) padding-box; }
+::-webkit-scrollbar-track { background: transparent; }

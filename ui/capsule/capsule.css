@@ -1,0 +1,117 @@
+/* The capsule: a thin pill on the block colour in a see-through 320×56 window, near the bottom
+   of the screen. data-phase on .pill picks what shows: recording, transcribing, polishing,
+   inserting, message or idle. The pill pops in, changes width with the phase, and glows with
+   the voice (--level, set each frame while recording). Hidden parts use display: none, so
+   their animations stop with them. */
+
+:root { color-scheme: normal; } /* a dark scheme would paint the window's ground */
+
+html, body { height: 100%; overflow: hidden; background: transparent; }
+body {
+  display: grid;
+  place-items: center;
+  color: var(--fg);
+  font-family: var(--pixel);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.pill {
+  --level: 0;
+  --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 172px;
+  height: 33px;
+  padding: 0 4px;
+  border: 1px solid rgba(235, 236, 236, calc(0.16 + var(--level) * 0.34));
+  border-radius: 16.5px;
+  background: var(--block);
+  box-shadow:
+    0 5px 10px -5px rgba(0, 0, 0, 0.7),
+    0 0 calc(var(--level) * 10px) rgba(235, 236, 236, calc(var(--level) * 0.25));
+  transition: width 0.34s var(--spring), height 0.34s var(--spring);
+}
+.pill[data-phase="idle"] { visibility: hidden; }
+.pill:not([data-phase="idle"]) { animation: pop 0.42s var(--spring); }
+@keyframes pop {
+  from { transform: scale(0.35, 0.6); opacity: 0; }
+  60% { opacity: 1; }
+}
+
+/* ---------- ✕ and ✓ ---------- */
+.key {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.2s, color 0.2s, transform 0.2s var(--spring);
+}
+.key:active { transform: scale(0.86); }
+.key svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: square; }
+.cancel { background: transparent; color: var(--mute); }
+.cancel:hover { background: var(--fg); color: var(--bg); }
+.finish { background: var(--fg); color: var(--bg); }
+.finish:hover { background: #fff; transform: scale(1.08); }
+
+/* ---------- the middle: meter, phase or message ---------- */
+.middle { position: relative; flex: 1; min-width: 0; height: 100%; }
+.meter { position: absolute; left: 0; top: 6px; width: 100%; height: calc(100% - 12px); display: block; }
+.phase, .message { position: absolute; inset: 0; display: none; align-items: center; margin: 0; }
+
+.phase { justify-content: center; gap: 2px; white-space: nowrap; }
+.phase span { margin-right: 4px; animation: rise 0.3s ease-out; }
+.phase i { width: 2px; height: 2px; background: currentColor; animation: hop 1s ease-in-out infinite; }
+.phase i:nth-child(3) { animation-delay: 0.15s; }
+.phase i:nth-child(4) { animation-delay: 0.3s; }
+@keyframes hop {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.3; }
+  30% { transform: translateY(-3px); opacity: 1; }
+}
+@keyframes rise { from { transform: translateY(4px); opacity: 0; } }
+
+.message {
+  gap: 7px;
+  padding: 0 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.3;
+  letter-spacing: 0;
+  text-transform: none;
+  animation: rise 0.3s ease-out;
+}
+.message::before { content: ""; flex: none; width: 5px; height: 5px; background: var(--warn); animation: blink 1.2s steps(1) 2; }
+.message .lines { display: flex; flex-direction: column; min-width: 0; }
+.message .what, .message .why { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.message .why { color: var(--mute); }
+.message .why:empty { display: none; }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* ---------- what each phase shows ---------- */
+/* recording: the meter between ✕ and ✓ */
+.meter { visibility: hidden; }
+[data-phase="recording"] .meter { visibility: visible; }
+/* transcribing, polishing, inserting: the phase and ✕, a little narrower; ✓ keeps its place so the label stays centred */
+.pill:not([data-phase="recording"]) .finish { visibility: hidden; }
+[data-phase="transcribing"], [data-phase="polishing"], [data-phase="inserting"] { width: 150px; }
+[data-phase="transcribing"] .phase,
+[data-phase="polishing"] .phase,
+[data-phase="inserting"] .phase { display: flex; }
+/* message: the text alone, the pill opened up to two lines */
+[data-phase="message"] { width: 304px; height: 46px; border-radius: 23px; }
+[data-phase="message"] .key { display: none; }
+[data-phase="message"] .message { display: flex; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pill, .pill:not([data-phase="idle"]), .phase span, .message, .phase i { animation: none; transition: none; }
+}

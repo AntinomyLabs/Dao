@@ -17,11 +17,13 @@ hotkey ──► start
             ├─ start the microphone                          speech::Recorder
             └─ show the capsule                              app::windows
 hotkey ──► stop
-            ├─ recognize                                     speech::Recognizer (local or online)
-            ├─ fix spellings of known words                  dictation::vocabulary
+            ├─ recognize                                     speech::Recognizer (on-device, Apple's or online)
+            ├─ write words the user taught, fix spellings    dictation::vocabulary
             ├─ clean up with a language model (optional)     cloud::llm + dictation::{prompt, check}
             ├─ insert into the field (paste)                 platform::insert
-            └─ save to history                               app::stores
+            ├─ save to history                               app::stores
+            └─ watch the field for the user's corrections    app::learning + dictation::learning
+                (up to 45 s; a replaced word is offered for the dictionary)
 ```
 
 The session runs on its own thread as plain sequential code (`app/src/session.rs`). Nothing on
@@ -31,12 +33,12 @@ that path waits on the UI.
 
 | Path | What it is | Depends on |
 | --- | --- | --- |
-| `crates/dictation` | Pure logic: context from the screen, prompts, checks on the model's output, spelling fixes, styles. No I/O, fully unit-tested. | — |
-| `crates/speech` | Microphone capture, the `Recognizer` interface, on-device recognition. | dictation |
-| `crates/cloud` | Online services: speech recognition (OpenAI, OpenRouter) and language models. | dictation, speech |
+| `crates/dictation` | Pure logic: context from the screen, prompts, checks on the model's output, spelling fixes, learning from corrections. No I/O, fully unit-tested. | — |
+| `crates/speech` | Microphone capture, the `Recognizer` interface, on-device recognition, and Apple's own recognizer through a small Swift bridge (`apple/`, built by `build.rs` on macOS). | dictation |
+| `crates/cloud` | Online services: speech recognition (OpenAI, OpenRouter), language models, and their model lists. | dictation, speech |
 | `crates/platform` | The operating system: the hotkey, reading other apps, inserting text, permissions. One module per system. | dictation |
 | `app` | The Tauri app: settings and stores, the dictation session, windows, tray, commands for the UI. | all of the above |
-| `ui/main` | The main window (React): Home, History, Dictionary, Styles, Settings, About, first-run walkthrough. | `ui/shared` |
+| `ui/main` | The main window (React): Home, History, Dictionary, Settings, About, first-run walkthrough. | `ui/shared` |
 | `ui/capsule` | The floating capsule (plain TypeScript, no framework, so it shows instantly). | `ui/shared` |
 | `ui/shared` | `api.ts` (every command and event, typed), the design tokens and fonts. | — |
 
@@ -44,9 +46,12 @@ that path waits on the UI.
 
 - **A speech recognition service or engine**: one module that implements `speech::Recognizer`,
   plus one line where the app picks the recognizer from the settings.
-- **A language model service**: OpenAI-compatible services are a preset (base URL, default
-  model, any extra request fields) in `cloud::llm`. A service with its own wire format is one
-  module that implements `cloud::llm::Codec`.
+- **A language model service**: OpenAI-compatible services are a preset (base URL, the model
+  families to suggest, any extra request fields) in `cloud::llm`. A service with its own wire
+  format is one module that implements `cloud::llm::Codec`.
+- **A model to suggest**: a family pattern such as `qwen/qwen*-flash` in the service's preset.
+  Settings reads the service's own model list (`cloud::catalog`) and suggests the newest model
+  of each family, so new versions need no update of Dao.
 - **An operating system**: one module under each of `platform::{hotkey, focus, insert, permissions}`.
   The rest of the app calls the same functions on every system.
 - **A setting**: a field in `app/src/settings.rs` and the same field in `ui/shared/api.ts`.
@@ -63,5 +68,10 @@ function or struct.
   lines. Plain names over clever ones.
 - **Private text stays private.** Logs carry counts, never text. Text from the screen reaches a
   language model only through the two opt-ins, redacted, and fenced as reference material.
+- **Nothing goes online by default.** New users get Apple's recognizer or an on-device model and
+  no language model. Audio or text goes to an online service only after the user has read a
+  short note on what that means (`cloud_notice_accepted`); the Rust side checks it too, so a
+  hand-edited settings file cannot skip it. This computer and the local network do not count as
+  online.
 - **Every check has a test.** Logic that decides what gets inserted lives in `crates/dictation`
   and is tested there without a microphone, a network or a window.

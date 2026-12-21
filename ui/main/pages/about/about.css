@@ -1,0 +1,9 @@
+/* ---------- About ---------- */
+.about-hero { display: grid; justify-items: center; padding-top: 4px; text-align: center; }
+.glyph-box { width: 220px; height: 220px; margin-bottom: 14px; }
+.about-hero .lead { max-width: 32em; text-wrap: balance; }
+
+.facts { margin: 0; }
+.facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 13px 16px; }
+.facts dt { color: var(--text-2); }
+.facts dd { margin: 0; }

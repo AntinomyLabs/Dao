@@ -20,6 +20,8 @@ serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tauri = { version = "2.13", features = ["tray-icon", "macos-private-api", "image-png"] }
+keyring = "4"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 tauri-nspanel = "2.1"

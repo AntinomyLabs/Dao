@@ -1,0 +1,57 @@
+/* ---------- History ---------- */
+.history-off { margin-bottom: 12px; }
+.history-bar { display: flex; align-items: center; gap: 10px; }
+.history-search { flex: 0 1 240px; min-width: 110px; }
+.history-count { color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+
+.h-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 12px;
+  padding: 12px 10px 12px 16px;
+  /* rows far off screen are skipped until scrolled to: long histories stay cheap */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+.h-time { padding-top: 1px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+.h-text { line-height: 1.6; text-wrap: pretty; }
+.h-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--text-3); font-size: 12px; }
+
+/* "Cleaned up ⌄": shows what recognition heard before the language model */
+.h-toggle {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 6px 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tint);
+  color: var(--text-2);
+  font: 500 11.5px/1 var(--sans);
+  cursor: pointer;
+  transition: background-color var(--fast), color var(--fast);
+}
+.h-toggle:hover { background: var(--tint-2); color: var(--text); }
+.h-toggle .lucide { width: 12px; height: 12px; transition: transform 240ms var(--ease); }
+.h-toggle[aria-expanded="true"] .lucide { transform: rotate(180deg); }
+.h-heard {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 10px 12px 12px;
+  border-radius: var(--r-field);
+  background: rgba(255, 255, 255, 0.035);
+  color: var(--text-2);
+  font-size: 13px;
+  animation: enter 240ms var(--ease);
+}
+.h-heard-label { color: var(--text-3); font-size: 12px; }
+.h-heard .btn { margin-top: 6px; }
+
+/* copy and delete appear on hover, and always when there is no pointer to hover with */
+.h-actions { display: flex; gap: 2px; margin-top: -5px; opacity: 0; transition: opacity var(--fast); }
+.h-row:hover .h-actions, .h-row:focus-within .h-actions { opacity: 1; }
+@media (hover: none) { .h-actions { opacity: 1; } }

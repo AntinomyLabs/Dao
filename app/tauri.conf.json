@@ -31,8 +31,8 @@
         "label": "capsule",
         "title": "道",
         "url": "capsule.html",
-        "width": 260,
-        "height": 64,
+        "width": 320,
+        "height": 56,
         "visible": false,
         "decorations": false,
         "transparent": true,
@@ -62,7 +62,8 @@
     ],
     "macOS": {
       "minimumSystemVersion": "13.0",
-      "infoPlist": "Info.plist"
+      "infoPlist": "Info.plist",
+      "entitlements": "Entitlements.plist"
     }
   }
 }

@@ -1,0 +1,73 @@
+/* ==========================================================================
+   Tokens and fonts shared by the main window and the capsule: a near-black
+   ground and one light grey. The capsule keeps the site's pixel labels; the
+   main window uses Geist Sans. Fonts are self-hosted (the CSP blocks remote
+   ones); a page downloads only the faces it actually uses.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Geist";
+  src: url("geist/fonts/geist-sans/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("geist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Pixel Square";
+  src: url("geist/fonts/geist-pixel/GeistPixel-Square.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: "Archivo";
+  src: url("@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  --bg: #08090a;
+  --fg: #ebecec;
+  --mute: #8f9294;
+  --dim: #55585a;
+  --rule: rgba(235, 236, 236, 0.13);
+  --line: rgba(235, 236, 236, 0.22);
+  --block: #242527;
+  --ok: #7ec98f;
+  --bad: #e67f7f;
+  --warn: #f0c04c;
+
+  /* Chinese has no glyphs in the Latin faces: it falls through to the system's CJK fonts */
+  --cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", "Source Han Sans SC";
+  --display: "Archivo", "Helvetica Neue", Helvetica, Arial, var(--cjk), sans-serif;
+  --mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, var(--cjk), monospace;
+  --pixel: "Geist Pixel Square", "Geist Mono", ui-monospace, Menlo, var(--cjk), monospace;
+  --sans: "Geist", var(--cjk), -apple-system, "Segoe UI", system-ui, sans-serif;
+
+  --ease: cubic-bezier(0.2, 0.7, 0, 1);
+  --ease-io: cubic-bezier(0.7, 0, 0.2, 1);
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after { box-sizing: border-box; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+body { margin: 0; }
+p { margin: 0; }
+button { font: inherit; color: inherit; }
+::selection { background: var(--fg); color: var(--bg); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation: none !important; }
+}

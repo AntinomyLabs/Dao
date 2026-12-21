@@ -1,0 +1,194 @@
+//! The user's settings: one JSON file in the app's config folder. Field names match
+//! `Settings` in ui/shared/api.ts.
+
+use std::path::{Path, PathBuf};
+
+use dictation::Language;
+use platform::hotkey::Hotkey;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::files;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RecognitionProvider {
+    #[default]
+    Local,
+    /// The system's own recognizer (macOS 26 and later): nothing to download.
+    Apple,
+    Openai,
+    Openrouter,
+}
+
+impl RecognitionProvider {
+    /// Sends the recording to a service on the internet.
+    pub fn is_online(self) -> bool {
+        matches!(self, RecognitionProvider::Openai | RecognitionProvider::Openrouter)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AfterRecognition {
+    #[default]
+    AsSpoken,
+    /// Cleaned up by a language model. "style" was a second mode once, with its own prompts.
+    #[serde(alias = "style")]
+    Dictate,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Settings {
+    pub language: Language,
+    pub hotkey: Hotkey,
+    pub input_device: Option<String>,
+    pub recognition: RecognitionProvider,
+    pub local_model: String,
+    pub open_router_model: String,
+    /// The OpenAI speech model, used when recognition is OpenAI.
+    pub open_ai_model: String,
+    pub use_window_words: bool,
+    pub after_recognition: AfterRecognition,
+    pub match_app_tone: bool,
+    pub share_cursor_text: bool,
+    pub share_window_text: bool,
+    /// Id from `cloud::llm::PROVIDERS`.
+    pub llm_provider: String,
+    pub llm_base_url: String,
+    pub llm_model: String,
+    pub llm_timeout_seconds: f64,
+    /// The user's own cleanup prompt; empty for the built-in one.
+    pub dictate_prompt: String,
+    pub keep_clipboard_without_target: bool,
+    pub save_history: bool,
+    pub launch_at_login: bool,
+    pub onboarded: bool,
+    /// The user has read, once, what sending audio or text to an online service means.
+    pub cloud_notice_accepted: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let llm = &cloud::llm::PROVIDERS[0];
+        Self {
+            language: Language::default(),
+            hotkey: Hotkey::default(),
+            input_device: None,
+            recognition: RecognitionProvider::default(),
+            local_model: speech::local::DEFAULT_MODEL.to_owned(),
+            open_router_model: cloud::transcription::OPENROUTER_FALLBACK.to_owned(),
+            open_ai_model: cloud::transcription::OPENAI_FALLBACK.to_owned(),
+            use_window_words: true,
+            after_recognition: AfterRecognition::default(),
+            match_app_tone: true,
+            share_cursor_text: false,
+            share_window_text: false,
+            llm_provider: llm.id.to_owned(),
+            llm_base_url: llm.base_url.to_owned(),
+            llm_model: llm.default_model().to_owned(),
+            llm_timeout_seconds: 6.0,
+            dictate_prompt: String::new(),
+            keep_clipboard_without_target: true,
+            save_history: true,
+            launch_at_login: false,
+            onboarded: false,
+            cloud_notice_accepted: false,
+        }
+    }
+}
+
+/// The settings of a new user: the system's recognizer where there is one, so dictation works
+/// without downloading anything; otherwise the on-device model.
+fn first_settings() -> Settings {
+    let recognition = if speech::apple::available() { RecognitionProvider::Apple } else { RecognitionProvider::Local };
+    Settings { recognition, ..Settings::default() }
+}
+
+impl Settings {
+    /// Whether a language model runs after recognition.
+    pub fn uses_language_model(&self) -> bool {
+        self.after_recognition != AfterRecognition::AsSpoken
+    }
+
+    /// The language model is a service on the internet, not one on this computer or network.
+    /// With no address yet (Custom) nothing can be sent anywhere.
+    pub fn llm_is_online(&self) -> bool {
+        !self.llm_base_url.trim().is_empty() && !cloud::llm::is_on_this_network(&self.llm_base_url)
+    }
+
+    /// The language model service; an unknown id is treated as a custom OpenAI-compatible one.
+    pub fn llm_service(&self) -> &'static cloud::llm::Provider {
+        cloud::llm::provider(&self.llm_provider)
+            .or_else(|| cloud::llm::provider("custom"))
+            .unwrap_or(&cloud::llm::PROVIDERS[0])
+    }
+
+    /// The language model's own key; with OpenRouter and none of its own, the OpenRouter key
+    /// from Recognition, so the same account is not entered twice.
+    pub fn llm_key(&self) -> String {
+        let key = crate::keys::get(crate::keys::KeyName::Llm);
+        if key.is_empty() && self.llm_provider == "openrouter" {
+            return crate::keys::get(crate::keys::KeyName::Openrouter);
+        }
+        key
+    }
+
+    /// The OpenRouter key of Recognition; with none of its own, the language model's when that is
+    /// OpenRouter too. Either page may hold the one key of the account.
+    pub fn openrouter_key(&self) -> String {
+        let key = crate::keys::get(crate::keys::KeyName::Openrouter);
+        if key.is_empty() && self.llm_provider == "openrouter" {
+            return crate::keys::get(crate::keys::KeyName::Llm);
+        }
+        key
+    }
+}
+
+/// Settings plus where they are saved.
+pub struct SettingsFile {
+    path: PathBuf,
+    current: Settings,
+}
+
+impl SettingsFile {
+    /// Reads the file; a missing or unreadable file gives the defaults, and fields added in
+    /// later versions take their defaults too.
+    pub fn load(dir: &Path) -> Self {
+        let path = dir.join("settings.json");
+        let current = files::read_json(&path).unwrap_or_else(first_settings);
+        Self { path, current }
+    }
+
+    pub fn get(&self) -> &Settings {
+        &self.current
+    }
+
+    /// Applies the fields in `patch` (a JSON object in the UI's shape), saves, and returns the
+    /// result. Unknown fields are ignored; a field of the wrong type rejects the whole patch.
+    pub fn update(&mut self, patch: &Value) -> Result<&Settings, String> {
+        let mut merged = serde_json::to_value(&self.current).map_err(|e| e.to_string())?;
+        if let (Value::Object(target), Value::Object(fields)) = (&mut merged, patch) {
+            for (key, value) in fields {
+                target.insert(key.clone(), value.clone());
+            }
+        }
+        let mut next: Settings = serde_json::from_value(merged).map_err(|e| e.to_string())?;
+        // Choosing another language model service fills in its address and default model,
+        // unless the patch sets them too.
+        if next.llm_provider != self.current.llm_provider
+            && let Some(provider) = cloud::llm::provider(&next.llm_provider)
+        {
+            if patch.get("llmBaseUrl").is_none() {
+                next.llm_base_url = provider.base_url.to_owned();
+            }
+            if patch.get("llmModel").is_none() {
+                next.llm_model = provider.default_model().to_owned();
+            }
+        }
+        files::write_json(&self.path, &next).map_err(|e| e.to_string())?;
+        self.current = next;
+        Ok(&self.current)
+    }
+}

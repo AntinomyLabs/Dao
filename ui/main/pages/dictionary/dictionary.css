@@ -1,0 +1,55 @@
+/* ---------- Dictionary ---------- */
+.how { display: grid; gap: 12px; color: var(--text-2); }
+.how p { display: flex; align-items: center; gap: 12px; text-wrap: pretty; }
+.how-icon { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--tint); color: var(--text); }
+
+.learned-lead { margin-bottom: 12px; color: var(--text-2); text-wrap: pretty; }
+.learned { display: grid; gap: 6px; }
+.learned li { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; border: 1px solid var(--hair-2); border-radius: 14px; background: rgba(255, 255, 255, 0.03); animation: enter 240ms var(--ease) both; }
+.learned-pair { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; }
+.learned-pair s { color: var(--text-3); text-decoration-color: rgba(255, 255, 255, 0.28); }
+.learned-pair .lucide { flex: none; width: 14px; height: 14px; color: var(--text-3); }
+.learned-pair strong { font-weight: 600; }
+.learned-times { color: var(--text-3); font-size: 12px; }
+
+.add-term { display: flex; gap: 8px; }
+.add-term .input { flex: 1; height: 36px; }
+.add-term .btn { height: 36px; }
+
+.terms-empty { padding: 14px 2px 0; color: var(--text-3); }
+.terms { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 16px; }
+.term {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  padding: 0 4px 0 13px;
+  border: 1px solid var(--hair-2);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  font-size: 13px;
+  animation: enter 240ms var(--ease) both;
+  transition: border-color var(--fast), background-color var(--fast);
+}
+.term:hover { border-color: rgba(255, 255, 255, 0.16); background: var(--tint); }
+/* the × waits until the chip is hovered or focused */
+.term button {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--fast), background-color var(--fast), color var(--fast);
+}
+.term-heard { margin-left: 6px; color: var(--text-3); font-size: 12px; }
+.term button .lucide { width: 13px; height: 13px; stroke-width: 2; }
+.term:hover button, .term button:focus-visible { opacity: 1; }
+.term button:hover { background: rgba(230, 127, 127, 0.16); color: var(--bad); }
+@media (hover: none) { .term button { opacity: 1; } }

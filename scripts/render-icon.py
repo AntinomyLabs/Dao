@@ -1,30 +1,75 @@
-# Draws 道 as a dot matrix on the website's background, for the app icon.
+# Draws the app icon: the yin-yang mark (only the two fishes, no trigrams) on a dark rounded
+# square, over a faint wall of dots like the website's. Also draws the macOS menu bar icon (black on clear, a template image).
+#
+#   /usr/bin/python3 scripts/render-icon.py app/icons/source.png app/icons/tray-template.png
+#   npx tauri icon app/icons/source.png -o app/icons
+import math
 import sys
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw
 
-out = sys.argv[1]
-size = 1024
-cells = 30                      # dots across
-bg, fg = (8, 9, 10), (235, 236, 236)
+SS = 4  # drawn this many times larger, then scaled down, for smooth edges
 
-# Render the glyph small, then read it back cell by cell.
-mask = Image.new("L", (cells, cells), 0)
-font = ImageFont.truetype("/System/Library/Fonts/STHeiti Medium.ttc", 27)
-d = ImageDraw.Draw(mask)
-box = d.textbbox((0, 0), "道", font=font)
-w, h = box[2] - box[0], box[3] - box[1]
-d.text(((cells - w) / 2 - box[0], (cells - h) / 2 - box[1]), "道", font=font, fill=255)
 
-img = Image.new("RGB", (size, size), bg)
-draw = ImageDraw.Draw(img)
-pad = 150
-step = (size - 2 * pad) / cells
-for y in range(cells):
-    for x in range(cells):
-        v = mask.getpixel((x, y)) / 255
-        cx, cy = pad + (x + 0.5) * step, pad + (y + 0.5) * step
-        # Faint dots everywhere, like the dot wall; bright where the glyph is.
-        r = step * (0.12 + 0.30 * v)
-        c = tuple(int(bg[i] + (fg[i] - bg[i]) * (0.16 + 0.84 * v)) for i in range(3))
-        draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=c)
-img.save(out)
+def taiji(draw, cx, cy, r, light, dark, ring=None, ring_w=0):
+    """The mark: a circle of two fishes, each with a dot of the other's colour."""
+    box = lambda x, y, rr: (x - rr, y - rr, x + rr, y + rr)
+    draw.ellipse(box(cx, cy, r), fill=dark)
+    # the light fish: the right half, plus the lower small half-circle, minus the upper one
+    draw.pieslice(box(cx, cy, r), -90, 90, fill=light)
+    draw.ellipse(box(cx, cy + r / 2, r / 2), fill=light)
+    draw.ellipse(box(cx, cy - r / 2, r / 2), fill=dark)
+    dot = r * 0.13
+    draw.ellipse(box(cx, cy + r / 2, dot), fill=dark)
+    draw.ellipse(box(cx, cy - r / 2, dot), fill=light)
+    if ring:
+        draw.ellipse(box(cx, cy, r), outline=ring, width=ring_w)
+
+
+def app_icon(path):
+    size = 1024 * SS
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    # macOS icon grid: an 824 px body with a 100 px margin
+    body, margin, radius = 824 * SS, 100 * SS, 186 * SS
+    shade = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(shade)
+    for y in range(margin, margin + body):
+        t = (y - margin) / body
+        c = tuple(int(a + (b - a) * t) for a, b in zip((28, 29, 32), (11, 12, 14)))
+        sd.line((margin, y, margin + body, y), fill=c + (255,))
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((margin, margin, margin + body, margin + body), radius, fill=255)
+    img.paste(shade, (0, 0), mask)
+
+    # the dot wall, faint, fading toward the edges
+    wall = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    wd = ImageDraw.Draw(wall)
+    pitch = 26 * SS
+    centre = size / 2
+    for y in range(margin, margin + body, pitch):
+        for x in range(margin, margin + body, pitch):
+            fade = max(0.0, 1 - math.hypot(x - centre, y - centre) / (body * 0.62))
+            if fade <= 0:
+                continue
+            rr = 2.2 * SS
+            wd.ellipse((x - rr, y - rr, x + rr, y + rr), fill=(235, 236, 236, int(34 * fade)))
+    img.alpha_composite(Image.composite(wall, Image.new("RGBA", (size, size), (0, 0, 0, 0)), mask))
+
+    d = ImageDraw.Draw(img)
+    # two greys rather than black and white: the dark fish stands out from the ground, and the pair
+    # reads as balanced rather than stark
+    taiji(d, size / 2, size / 2, 268 * SS, (236, 236, 237, 255), (58, 59, 64, 255))
+    img.resize((1024, 1024), Image.LANCZOS).save(path)
+
+
+def tray_icon(path):
+    # 22 pt menu bar icon at 2x; black on clear, so macOS can tint it for light and dark menus
+    size = 44 * SS
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    clear, ink = (0, 0, 0, 0), (0, 0, 0, 255)
+    taiji(d, size / 2, size / 2, 17 * SS, ink, clear, ring=ink, ring_w=int(2.2 * SS))
+    img.resize((44, 44), Image.LANCZOS).save(path)
+
+
+app_icon(sys.argv[1])
+tray_icon(sys.argv[2])
