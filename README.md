@@ -97,8 +97,3 @@ npm run dev                # the interface alone in a browser, with made-up data
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how a dictation runs and where the code for each part
 lives.
-
-## Earlier versions
-
-Until December 2026 this repository held ElegantWhisper, a Swift app for macOS that 道 replaces.
-Its last version is tagged `swift-final`.
