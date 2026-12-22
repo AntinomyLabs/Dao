@@ -44,6 +44,8 @@ pub enum AfterRecognition {
 pub struct Settings {
     pub language: Language,
     pub hotkey: Hotkey,
+    /// Starts a rewrite of the selected text; `None` when that is off. Never the same as `hotkey`.
+    pub rewrite_hotkey: Option<Hotkey>,
     pub input_device: Option<String>,
     pub recognition: RecognitionProvider,
     pub local_model: String,
@@ -76,6 +78,7 @@ impl Default for Settings {
         Self {
             language: Language::default(),
             hotkey: Hotkey::default(),
+            rewrite_hotkey: Some(Hotkey::REWRITE),
             input_device: None,
             recognition: RecognitionProvider::default(),
             local_model: speech::local::DEFAULT_MODEL.to_owned(),
@@ -160,10 +163,12 @@ impl SettingsFile {
     /// field that is missing (added in a later version) or cannot be read.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join("settings.json");
-        let current = match files::read_json(&path) {
+        let mut current = match files::read_json(&path) {
             Ok(Some(saved)) => readable_fields(saved),
             Ok(None) | Err(files::Damaged) => first_settings(),
         };
+        // Dictation may have had the key that now starts a rewrite unless told otherwise.
+        current.rewrite_hotkey = current.rewrite_hotkey.filter(|key| *key != current.hotkey);
         Self { path, current }
     }
 
@@ -172,7 +177,8 @@ impl SettingsFile {
     }
 
     /// Applies the fields in `patch` (a JSON object in the UI's shape), saves, and returns the
-    /// result. Unknown fields are ignored; a field of the wrong type rejects the whole patch.
+    /// result. Unknown fields are ignored; a field of the wrong type rejects the whole patch, and
+    /// so does one key for two things ("taken").
     pub fn update(&mut self, patch: &Value) -> Result<&Settings, String> {
         let mut merged = serde_json::to_value(&self.current).map_err(|e| e.to_string())?;
         if let (Value::Object(target), Value::Object(fields)) = (&mut merged, patch) {
@@ -192,6 +198,9 @@ impl SettingsFile {
             if patch.get("llmModel").is_none() {
                 next.llm_model = provider.default_model().to_owned();
             }
+        }
+        if next.rewrite_hotkey == Some(next.hotkey) {
+            return Err("taken".into());
         }
         files::write_json(&self.path, &next).map_err(|e| e.to_string())?;
         self.current = next;
@@ -230,5 +239,26 @@ mod tests {
         assert!(!settings.save_history && settings.onboarded);
         assert_eq!(settings.dictate_prompt, "Be brief.");
         assert_eq!(settings.llm_timeout_seconds, Settings::default().llm_timeout_seconds);
+    }
+
+    #[test]
+    fn one_key_never_does_two_things() {
+        let dir = std::env::temp_dir().join(format!("dao-settings-{}", std::process::id()));
+        let save = |json: Value| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("settings.json"), json.to_string()).unwrap();
+        };
+        // settings from before there were rewrites
+        save(serde_json::json!({ "hotkey": "rightAlt" }));
+        assert_eq!(SettingsFile::load(&dir).get().rewrite_hotkey, Some(Hotkey::REWRITE));
+        save(serde_json::json!({ "hotkey": Hotkey::REWRITE.to_string() }));
+        let mut settings = SettingsFile::load(&dir);
+        assert_eq!(settings.get().rewrite_hotkey, None);
+
+        settings.update(&serde_json::json!({ "rewriteHotkey": "F5" })).unwrap();
+        assert_eq!(settings.update(&serde_json::json!({ "hotkey": "F5" })).unwrap_err(), "taken");
+        settings.update(&serde_json::json!({ "rewriteHotkey": null })).unwrap();
+        assert_eq!(settings.get().rewrite_hotkey, None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

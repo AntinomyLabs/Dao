@@ -37,6 +37,34 @@ a cancelled one stays in memory while the capsule offers Undo, and a failed one 
 with a Retry button. A failure that comes soon and may pass, such as a broken connection, is
 tried once more before anyone hears of it.
 
+## One rewrite
+
+The rewrite key works on the text the user has selected. What they say is recorded and recognized
+as above, and then tells how to change that text instead of being typed (`app/src/session/rewrite.rs`):
+
+```
+rewrite key ──► start
+            ├─ read the selection; without one, say so       platform::insert::selection
+            ├─ see that a language model is set up           app::session::language_model
+            └─ record, as for a dictation
+either key ──► stop
+            ├─ recognize, fix spellings, as for a dictation
+            ├─ change the text as told                       cloud::llm + dictation::{prompt, check}
+            ├─ put it in place of the selection              platform::insert::replace_selection
+            └─ save both versions to history
+```
+
+Native fields say what is selected. Web pages and Electron apps may leave out line breaks there,
+and some apps say nothing, so on macOS those are asked to copy (⌘C) and the clipboard is put back.
+Elsewhere only what the field says counts: Ctrl+C stops the program in a terminal.
+
+The new text goes in only if the same text is still selected at that moment. If not, or where
+nothing can be edited, it goes to the clipboard.
+
+The walkthrough lets the user try this on a sample (`ui/main/pages/onboarding/RewriteStep.tsx`).
+While it is open, the sample counts as selected whenever 道 itself is in front
+(`rewrite::Subject::Practice`); the result goes back to the page and not to history.
+
 ## Where things live
 
 | Path | What it is | Depends on |
@@ -44,7 +72,7 @@ tried once more before anyone hears of it.
 | `crates/dictation` | Pure logic: context from the screen, prompts, checks on the model's output, spelling fixes, learning from corrections. No I/O, fully unit-tested. | — |
 | `crates/speech` | Microphone capture, the `Recognizer` interface, on-device recognition, and Apple's own recognizer through a small Swift bridge (`apple/`, built by `build.rs` on macOS). | dictation |
 | `crates/cloud` | Online services: speech recognition (OpenAI, OpenRouter), language models, and their model lists. | dictation, speech |
-| `crates/platform` | The operating system: the hotkey, reading other apps, inserting text, permissions, opening at login. One module per system. | dictation |
+| `crates/platform` | The operating system: the hotkeys, reading other apps, inserting text, permissions, opening at login. One module per system. | dictation |
 | `app` | The Tauri app: settings and stores, the dictation session, windows, tray, commands for the UI. | all of the above |
 | `ui/main` | The main window (React): Home, History, Dictionary, Settings, About, first-run walkthrough. | `ui/shared` |
 | `ui/capsule` | The floating capsule (plain TypeScript, no framework, so it shows instantly). | `ui/shared` |

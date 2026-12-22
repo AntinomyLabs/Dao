@@ -1,6 +1,7 @@
-//! One dictation from hotkey to inserted text.
+//! One dictation from hotkey to inserted text, or one rewrite: the same recording and recognition,
+//! where what is said tells how to change the text the user selected.
 //!
-//! Actions (toggle, finish, cancel, take back) go to one control thread and are handled in
+//! Actions (tap, finish, cancel, take back) go to one control thread and are handled in
 //! order, so the hotkey never waits on the microphone and two quick taps cannot race. Turning a
 //! recording into text runs on a thread of its own as plain sequential code, so the next
 //! recording can start meanwhile; the texts still go in one at a time, in the order spoken.
@@ -11,12 +12,16 @@
 //! - `shared`: `line` between threads, and showing it.
 //! - `pipeline`: the steps after recording stops (recognize, fix spellings, polish, insert).
 //! - `polish`: the optional language model step and its checks.
+//! - `rewrite`: the selection, the language model step that changes it, and putting it back.
+//! - `language_model`: the model both ask.
 
 mod capture;
+mod language_model;
 mod line;
 mod message;
 mod pipeline;
 mod polish;
+mod rewrite;
 mod shared;
 mod take;
 
@@ -31,7 +36,7 @@ use std::time::{Duration, Instant};
 use speech::Recorder;
 use tauri::{AppHandle, Manager};
 
-use crate::events::{self, Phase};
+use crate::events::{self, DictationState};
 use crate::state::AppState;
 use capture::Capture;
 use message::Step;
@@ -50,13 +55,22 @@ pub struct Dictations {
 }
 
 enum Action {
-    /// With when it was asked for.
-    Toggle(Instant),
+    /// With when it was asked for. Whatever records ends on either.
+    Tap(Purpose, Instant),
     Finish,
     Cancel,
     TakeBack,
     /// The app quits: hand over the recording under way, if there is one.
     HandOver(Sender<Take>),
+}
+
+/// What a recording is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Purpose {
+    /// To be typed.
+    Dictate,
+    /// To say how to change the selected text.
+    Rewrite,
 }
 
 /// A dictation that is recording.
@@ -81,7 +95,12 @@ impl Dictations {
     /// The hotkey, the tray and the Home page's button: finish when recording, else start, even
     /// while earlier dictations are still being turned into text.
     pub fn toggle(&self) {
-        let _ = self.actions.send(Action::Toggle(Instant::now()));
+        let _ = self.actions.send(Action::Tap(Purpose::Dictate, Instant::now()));
+    }
+
+    /// The rewrite key: finish when recording, else listen to how the selected text should change.
+    pub fn toggle_rewrite(&self) {
+        let _ = self.actions.send(Action::Tap(Purpose::Rewrite, Instant::now()));
     }
 
     pub fn finish(&self) {
@@ -112,11 +131,12 @@ impl Dictations {
     }
 
     /// What the windows show now, for a page that opens in the middle.
-    pub fn state(&self) -> (Phase, Option<Message>) {
+    pub fn state(&self) -> DictationState {
         self.shared.state()
     }
 
-    /// The app quits: what was spoken and not typed yet, the recording under way included.
+    /// The app quits: what was spoken and not typed yet, the recording under way included. Not
+    /// what was said about a selection: without that it means nothing.
     pub fn unfinished(&self) -> Vec<Arc<Take>> {
         let mut takes = self.shared.unfinished();
         let (sender, receiver) = mpsc::channel();
@@ -124,6 +144,7 @@ impl Dictations {
         // the control thread may be busy with the microphone, or waiting for the main thread,
         // which is the one asking here
         takes.extend(receiver.recv_timeout(Duration::from_millis(800)).ok().map(Arc::new));
+        takes.retain(|take| !take.is_rewrite());
         takes
     }
 }
@@ -132,11 +153,11 @@ fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
     let mut recording: Option<Recording> = None;
     for action in actions {
         match action {
-            Action::Toggle(_) if recording.is_none() => recording = start(app, shared),
+            Action::Tap(purpose, _) if recording.is_none() => recording = start(app, shared, purpose),
             // Tapped again while the microphone was still opening, which some take a while for:
             // the user is waiting for it to start, not done.
-            Action::Toggle(at) if recording.as_ref().is_some_and(|recording| at < recording.started) => {}
-            Action::Toggle(_) | Action::Finish => {
+            Action::Tap(_, at) if recording.as_ref().is_some_and(|recording| at < recording.started) => {}
+            Action::Tap(..) | Action::Finish => {
                 if let Some(recording) = recording.take() {
                     finish(app, shared, recording);
                 }
@@ -168,8 +189,19 @@ fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
     }
 }
 
-fn start(app: &AppHandle, shared: &Arc<Shared>) -> Option<Recording> {
+fn start(app: &AppHandle, shared: &Arc<Shared>, purpose: Purpose) -> Option<Recording> {
     let settings = app.state::<AppState>().settings();
+    let subject = match purpose {
+        Purpose::Dictate => None,
+        Purpose::Rewrite => match rewrite::subject(&settings, app.state::<AppState>().practice()) {
+            Ok(subject) => Some(subject),
+            Err(message) => {
+                log::info!("rewrite not started: {:?}, {:?}", message.step, message.why.cause);
+                shared.update(|line| line.say(message, Vec::new()));
+                return None;
+            }
+        },
+    };
     // The microphone opens first, so the first syllable is not lost to the reads below.
     let level_app = app.clone();
     let recorder =
@@ -182,11 +214,11 @@ fn start(app: &AppHandle, shared: &Arc<Shared>) -> Option<Recording> {
             }
         };
     let started = Instant::now();
-    shared.update(|line| line.start_recording());
+    shared.update(|line| line.start_recording(subject.is_some()));
     // a correction being watched for would now see this dictation's text too
     crate::learning::stop();
     let state = app.state::<AppState>();
-    let capture = Capture::begin(&settings, &state.dictionary().texts());
+    let capture = Capture::begin(&settings, &state.dictionary().texts(), subject);
     if settings.save_history {
         state.slow_apps().keep(platform::focus::slow_apps());
     }

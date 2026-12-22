@@ -5,7 +5,7 @@
 use std::ops::Range;
 
 use super::super::cursor::ranges_around;
-use super::super::{FocusedText, Reach, SELECTED_LIMIT, VISIBLE_LIMIT};
+use super::super::{FocusedText, Reach, SELECTED_LIMIT, Selected, VISIBLE_LIMIT};
 use super::ax::{Element, attr, role};
 
 /// A field without range reads is read whole only up to this length, so a large document is
@@ -61,6 +61,28 @@ fn selected_text(element: &Element) -> Option<String> {
     let text = element.string(attr::SELECTED_TEXT)?;
     let chars = text.trim().chars().count();
     (chars > 0 && chars <= SELECTED_LIMIT).then_some(text)
+}
+
+/// The whole selection. Web content may leave out its line breaks and list marks here, so there
+/// it counts as unknown: what the app copies has them (see `insert::selection`).
+pub(super) fn selected(element: &Element, limit: usize) -> Selected {
+    if is_secure(element) {
+        return Selected::Secure;
+    }
+    if is_web_content(element) {
+        return Selected::Unknown;
+    }
+    match element.range(attr::SELECTED_TEXT_RANGE) {
+        Some(range) if range.is_empty() => return Selected::Nothing,
+        Some(range) if range.len() > limit * 2 => return Selected::TooLong,
+        _ => {}
+    }
+    element.string(attr::SELECTED_TEXT).filter(|text| !text.is_empty()).map_or(Selected::Unknown, Selected::of)
+}
+
+/// Browsers, Electron apps and web views describe each element's place in the page as well.
+fn is_web_content(element: &Element) -> bool {
+    element.copy(attr::DOM_CLASS_LIST).is_some()
 }
 
 pub(super) fn is_secure(element: &Element) -> bool {

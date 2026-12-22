@@ -1,7 +1,7 @@
 //! What kind of app the user is dictating into, so Dictate can match its tone. Decided on this
 //! computer from the app's id; only the category's instruction and the app's name reach the model.
 
-use AppCategory::{AiAssistant, Chat, Code, Document, Email};
+use AppCategory::{AiAssistant, Chat, Code, Document, Email, Terminal};
 
 /// The kinds of app whose tone Dictate adapts to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -9,6 +9,8 @@ pub enum AppCategory {
     Chat,
     Email,
     Code,
+    /// What is on screen there is output: a selection cannot be typed over.
+    Terminal,
     Document,
     AiAssistant,
 }
@@ -36,7 +38,9 @@ impl AppCategory {
         match self {
             Chat => "Instant message: casual punctuation, as typed in chat, and no period at the end of the message.",
             Email => "Email: complete sentences and paragraphs.",
-            Code => "Code editor or terminal: change as little as possible, and never turn sentences into a list.",
+            Code | Terminal => {
+                "Code editor or terminal: change as little as possible, and never turn sentences into a list."
+            }
             Document => "Document or notes: clear sentences and paragraphs; spoken enumerations become lists.",
             AiAssistant => {
                 "Message to an AI assistant: clear sentences; several separate requests become a numbered list."
@@ -91,16 +95,16 @@ const APPS: &[(AppCategory, &[&str])] = &[
              "rustrover64", "phpstorm64", "datagrip64", "rubymine64"]),  // JetBrains on Windows
     (Code, &["com.google.android.studio", "studio64"]),                  // Android Studio
     // Terminals
-    (Code, &["com.apple.terminal", "com.googlecode.iterm2"]),
-    (Code, &["windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost"]),
-    (Code, &["org.gnome.terminal", "gnome-terminal", "gnome-terminal-server", "org.gnome.console",
+    (Terminal, &["com.apple.terminal", "com.googlecode.iterm2"]),
+    (Terminal, &["windowsterminal", "wt", "powershell", "pwsh", "cmd", "conhost"]),
+    (Terminal, &["org.gnome.terminal", "gnome-terminal", "gnome-terminal-server", "org.gnome.console",
              "kgx", "org.gnome.ptyxis", "org.kde.konsole", "konsole", "xfce4-terminal",
              "com.gexperts.tilix", "tilix", "terminator", "xterm", "foot"]),
-    (Code, &["dev.warp.warp-stable", "dev.warp.warp", "warp"]),
-    (Code, &["com.mitchellh.ghostty", "ghostty"]),
-    (Code, &["net.kovidgoyal.kitty", "kitty"]),
-    (Code, &["org.alacritty", "alacritty"]),
-    (Code, &["com.github.wez.wezterm", "org.wezfurlong.wezterm", "wezterm", "wezterm-gui"]),
+    (Terminal, &["dev.warp.warp-stable", "dev.warp.warp", "warp"]),
+    (Terminal, &["com.mitchellh.ghostty", "ghostty"]),
+    (Terminal, &["net.kovidgoyal.kitty", "kitty"]),
+    (Terminal, &["org.alacritty", "alacritty"]),
+    (Terminal, &["com.github.wez.wezterm", "org.wezfurlong.wezterm", "wezterm", "wezterm-gui"]),
     // Documents and notes
     (Document, &["com.apple.notes", "com.apple.iwork.pages", "com.apple.textedit"]),
     (Document, &["com.microsoft.word", "winword"]),

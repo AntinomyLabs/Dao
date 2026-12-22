@@ -32,6 +32,7 @@ pub(crate) mod attr {
     pub const VISIBLE_CHARACTER_RANGE: &str = "AXVisibleCharacterRange";
     pub const NUMBER_OF_CHARACTERS: &str = "AXNumberOfCharacters";
     pub const STRING_FOR_RANGE: &str = "AXStringForRange";
+    pub const DOM_CLASS_LIST: &str = "AXDOMClassList";
 }
 
 /// Roles and subroles this crate looks for.

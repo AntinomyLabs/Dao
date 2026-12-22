@@ -7,7 +7,7 @@ use atspi::{Role, State};
 use zbus::blocking::Connection;
 
 use super::super::cursor::ranges_around;
-use super::super::{FocusedText, Reach, SELECTED_LIMIT, VISIBLE_LIMIT};
+use super::super::{FocusedText, Reach, SELECTED_LIMIT, Selected, VISIBLE_LIMIT};
 use super::bus::{self, Node};
 
 pub(super) fn is_editable(connection: &Connection, node: &Node) -> bool {
@@ -39,6 +39,23 @@ pub(super) fn snapshot(connection: &Connection, node: &Node) -> FocusedText {
     // AT-SPI has no cheap "visible range"; a short field is all on screen anyway.
     let visible = text.character_count().ok().and_then(|length| read(&text, 0, length, VISIBLE_LIMIT));
     FocusedText { is_secure: false, selected, visible }
+}
+
+pub(super) fn selected(connection: &Connection, node: &Node, limit: usize) -> Selected {
+    if is_secure(connection, node) {
+        return Selected::Secure;
+    }
+    let Some(text) = bus::proxy::<TextProxyBlocking>(connection, node) else {
+        return Selected::Unknown;
+    };
+    if text.get_n_selections().is_ok_and(|count| count <= 0) {
+        return Selected::Nothing;
+    }
+    match text.get_selection(0) {
+        Ok((start, end)) if usize::try_from(end - start).is_ok_and(|length| length > limit) => Selected::TooLong,
+        Ok((start, end)) => text.get_text(start, end).map_or(Selected::Unknown, Selected::of),
+        Err(_) => Selected::Unknown,
+    }
 }
 
 pub(super) fn around_cursor(connection: &Connection, node: &Node, reach: Reach) -> Option<(String, String)> {

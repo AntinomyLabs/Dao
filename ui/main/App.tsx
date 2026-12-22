@@ -7,10 +7,14 @@ import { PAGES } from './pages';
 import { Onboarding } from './pages/onboarding/Onboarding';
 import { go, PAGE_IDS, usePage } from './state/navigation';
 import { useSetting } from './state/settings';
+import { useStore } from './state/store';
+import { practising } from './state/walkthrough';
 
 export function App() {
   const page = usePage();
   const onboarded = useSetting('onboarded');
+  const alone = useStore(practising);
+  const walkthrough = !onboarded || alone;
   const Page = PAGES[page];
   useShortcuts();
 
@@ -19,14 +23,14 @@ export function App() {
       <Field />
       {/* macOS: the window is dragged by this strip, which leaves room for its buttons */}
       <div className="titlebar" data-tauri-drag-region />
-      <div className="app" inert={!onboarded}>
+      <div className="app" inert={walkthrough}>
         <Sidebar />
         {/* keyed by page: a new page starts at the top */}
         <main className="page" key={page}>
           <Page />
         </main>
       </div>
-      {!onboarded && <Onboarding />}
+      {walkthrough && <Onboarding practice={onboarded} />}
       <Notices />
       <CloudNotice />
     </>

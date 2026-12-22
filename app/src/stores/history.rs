@@ -20,6 +20,8 @@ pub struct HistoryItem {
     pub text: String,
     /// What recognition produced, when the language model changed it.
     pub recognized: Option<String>,
+    /// The selected text that `text` replaced; `recognized` is then what the user said to do.
+    pub original: Option<String>,
     pub app: Option<String>,
     pub seconds: f32,
     /// Why recognition failed; `text` is then empty and the recording is kept.
@@ -34,6 +36,7 @@ impl HistoryItem {
             at: take.at,
             text: String::new(),
             recognized: None,
+            original: None,
             app: take.app_name().map(str::to_owned),
             seconds: take.audio.seconds(),
             failed,
@@ -135,6 +138,7 @@ mod tests {
             at: 0,
             text: if failed { String::new() } else { format!("text of {id}") },
             recognized: None,
+            original: None,
             app: None,
             seconds: 1.0,
             failed: failed.then(why),
@@ -215,9 +219,9 @@ mod tests {
     }
 
     #[test]
-    fn history_from_before_failures_were_kept_is_read() {
+    fn history_from_earlier_versions_is_read() {
         let old = r#"[{"id": "a", "at": 1, "text": "hi", "recognized": null, "app": "Notes", "seconds": 1.5}]"#;
         let items: Vec<HistoryItem> = serde_json::from_str(old).unwrap();
-        assert_eq!(items[0].failed, None);
+        assert!(items[0].failed.is_none() && items[0].original.is_none());
     }
 }

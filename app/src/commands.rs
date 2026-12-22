@@ -10,6 +10,7 @@ use serde_json::Value;
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Manager, State};
 
+use crate::events::DictationState;
 use crate::keys::{self, KeyName};
 use crate::session::{Take, Why};
 use crate::settings::{RecognitionProvider, Settings};
@@ -49,7 +50,7 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value) -> Result<Settings> {
     // the settings file forgives a bad hotkey; a change from the window should not
-    if let Some(hotkey) = patch.get("hotkey").and_then(Value::as_str) {
+    for hotkey in ["hotkey", "rewriteHotkey"].iter().filter_map(|name| patch.get(name)?.as_str()) {
         let hotkey: platform::hotkey::Hotkey = hotkey.parse()?;
         hotkey.check().map_err(|why| why.to_string())?;
     }
@@ -61,7 +62,7 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value)
     let after = state.settings_file().update(&patch)?.clone();
     // Other windows (the capsule, a second page) keep their copy current.
     crate::events::settings_changed(&app, &after);
-    if after.hotkey != before.hotkey {
+    if (after.hotkey, after.rewrite_hotkey) != (before.hotkey, before.rewrite_hotkey) {
         hotkey::listen(&app);
     }
     let recognizer_changed = (after.recognition, &after.local_model, after.language)
@@ -337,9 +338,8 @@ pub async fn list_online_models(
 
 /// How things stand, for a page that has just started to listen for 'dictation-state' events.
 #[tauri::command]
-pub fn get_dictation_state(state: State<'_, AppState>) -> Value {
-    let (phase, message) = state.dictations.state();
-    serde_json::json!({ "phase": phase, "message": message })
+pub fn get_dictation_state(state: State<'_, AppState>) -> DictationState {
+    state.dictations.state()
 }
 
 #[tauri::command]
@@ -361,6 +361,13 @@ pub fn cancel_dictation(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn take_back_dictation(state: State<'_, AppState>) {
     state.dictations.take_back();
+}
+
+/// The walkthrough shows `sample` as if it were selected: the rewrite key works on it while 道 is in
+/// front, and the result comes as a 'dictation-done' event. `None` when it is over.
+#[tauri::command]
+pub fn practise_rewrite(state: State<'_, AppState>, sample: Option<String>) {
+    state.set_practice(sample);
 }
 
 /// The main window tells its language, which the tray menu follows.

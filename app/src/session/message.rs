@@ -60,6 +60,16 @@ pub enum Step {
     Silent,
     /// It went away in the middle, so words may be missing from the text.
     Interrupted,
+    /// A rewrite was asked for with no text selected.
+    NothingSelected,
+    /// More text is selected than is rewritten at once.
+    SelectionTooLong,
+    /// The language model did not rewrite the selection, which is as it was.
+    Rewrite,
+    /// It saw nothing to change, or no way to do what was said.
+    Unchanged,
+    /// The rewritten text could not take the selection's place: it is on the clipboard.
+    NotReplaced,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,9 +134,10 @@ impl Message {
         Self { button: Some(button), ..self }
     }
 
-    /// The recording it offers to try again is kept nowhere else.
+    /// The recording it offers to try again is kept nowhere else. A few words on what to do with
+    /// a selection are soon said again.
     pub fn is_last_chance(&self) -> bool {
-        self.button == Some(Button::Retry) && !self.saved
+        self.button == Some(Button::Retry) && !self.saved && self.step != Step::Rewrite
     }
 
     /// How long the capsule shows it: long enough to read, and to reach for its button.
@@ -134,9 +145,9 @@ impl Message {
         Duration::from_millis(match self.button {
             None => 3_200,
             Some(Button::Undo) => 5_000,
-            Some(Button::Retry) if self.saved => 8_000,
             // the only chance there is, perhaps after a look at Settings
-            Some(Button::Retry) => 30_000,
+            Some(Button::Retry) if self.is_last_chance() => 30_000,
+            Some(Button::Retry) => 8_000,
         })
     }
 }
@@ -243,6 +254,15 @@ mod tests {
         let why = |json| serde_json::from_str::<Why>(json).unwrap().cause;
         assert_eq!(why(r#"{"cause": "timeout", "detail": "timed out"}"#), Cause::Timeout);
         assert_eq!(why(r#"{"cause": "somethingNew", "detail": "words"}"#), Cause::Other);
+    }
+
+    #[test]
+    fn a_recording_kept_nowhere_else_is_offered_longer() {
+        let failed = |step| Message::new(step, "timed out").with(Button::Retry);
+        assert!(failed(Step::Recognition).is_last_chance());
+        assert!(!Message { saved: true, ..failed(Step::Recognition) }.is_last_chance());
+        assert!(!failed(Step::Rewrite).is_last_chance(), "a few words, soon said again");
+        assert!(failed(Step::Rewrite).lasts() < failed(Step::Recognition).lasts());
     }
 
     #[test]

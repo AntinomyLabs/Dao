@@ -1,6 +1,6 @@
 //! Tries each part of the crate on this computer and prints what it found: permissions, the
 //! focused app and field, the front window, the spelling dictionary, and (with `--hotkey`)
-//! taps of Right Alt for ten seconds. Text from other apps is never printed, only counts.
+//! taps of the two default hotkeys for ten seconds. Text from other apps is never printed, only counts.
 //!
 //! `cargo run -p platform --example probe -- [--hotkey]`, then switch to another app within
 //! three seconds.
@@ -49,9 +49,11 @@ fn main() {
     );
 
     if std::env::args().any(|arg| arg == "--hotkey") {
-        match hotkey::listen_events(hotkey::Hotkey::default(), |event| println!("hotkey: {event:?}")) {
+        match hotkey::listen(&[hotkey::Hotkey::default(), hotkey::Hotkey::REWRITE], |event| {
+            println!("hotkey: {event:?}")
+        }) {
             Ok(listener) => {
-                println!("tap Right Alt (Right Option) within ten seconds…");
+                println!("tap the dictation or the rewrite key within ten seconds…");
                 std::thread::sleep(Duration::from_secs(10));
                 drop(listener);
             }

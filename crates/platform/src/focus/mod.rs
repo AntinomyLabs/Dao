@@ -108,6 +108,24 @@ impl FocusedText {
     }
 }
 
+/// What is selected in a field, as far as the app says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Selected {
+    Text(String),
+    Nothing,
+    TooLong,
+    /// A password field: nothing was read.
+    Secure,
+    /// The app does not say, or cannot be trusted to say all of it.
+    Unknown,
+}
+
+impl Selected {
+    fn of(text: String) -> Self {
+        if text.trim().is_empty() { Self::Nothing } else { Self::Text(text) }
+    }
+}
+
 /// Text read from the focused window.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowRead {
@@ -132,6 +150,11 @@ pub fn focused_target() -> Option<FocusTarget> {
 /// The selected and visible text of `target`'s field. Empty for password fields.
 pub fn snapshot(target: &FocusTarget) -> FocusedText {
     sys::snapshot(target)
+}
+
+/// The whole selection in `target`'s field, up to `limit` characters.
+pub(crate) fn selected(target: &FocusTarget, limit: usize) -> Selected {
+    sys::selected(target, limit)
 }
 
 /// Raw text before and after the cursor in `target`'s field, as far as `reach` says,

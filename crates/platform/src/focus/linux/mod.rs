@@ -18,7 +18,7 @@ use atspi::proxy::collection::CollectionProxyBlocking;
 use atspi::{MatchType, ObjectMatchRule, SortOrder, State};
 use zbus::blocking::Connection;
 
-use super::{FocusTarget, FocusedText, Reach, WindowRead};
+use super::{FocusTarget, FocusedText, Reach, Selected, WindowRead};
 use bus::Node;
 
 /// Looking for the active window gives up after this long (many apps, one of them busy).
@@ -46,6 +46,13 @@ pub(super) fn snapshot(target: &FocusTarget) -> FocusedText {
         return FocusedText::default();
     };
     text::snapshot(&connection, element)
+}
+
+pub(super) fn selected(target: &FocusTarget, limit: usize) -> Selected {
+    match (bus::connection(), &target.handle.element) {
+        (Some(connection), Some(element)) => text::selected(&connection, element, limit),
+        _ => Selected::Unknown,
+    }
 }
 
 pub(super) fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(String, String)> {

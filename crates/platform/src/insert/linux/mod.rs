@@ -41,6 +41,12 @@ pub(super) fn refocus(target: &FocusTarget) {
     }
 }
 
+/// Not asked for here: Ctrl+C with nothing selected stops the program in a terminal. What the
+/// field says has to do.
+pub(super) fn copy_selection() -> Option<String> {
+    None
+}
+
 pub(super) fn press_paste(target: &FocusTarget) -> Result<(), String> {
     keyboard::press_paste(&target.app_id)
 }

@@ -1,12 +1,15 @@
 //! Checks on the language model's output before it replaces what was recognized. A rejected
 //! output is dropped and the recognized text is inserted as it was, so a model that rambles,
-//! answers, translates or invents never reaches the user's document.
+//! answers, translates or invents never reaches the user's document. A rewrite, which is asked to
+//! do just that, has a check of its own ([`rewritten`]).
 
 mod dictate;
 mod output;
+mod rewrite;
 mod units;
 
 pub use output::normalize_model_output;
+pub use rewrite::rewritten;
 
 /// Text of this many units (words, or CJK characters) or fewer goes in as recognized: there is
 /// nothing to clean in two or three words, and the round trip would only add delay.
@@ -81,6 +84,13 @@ pub fn protected_terms<'a>(transcript: &str, hints: &'a [String]) -> Vec<&'a str
 pub fn max_output_tokens(text: &str) -> u32 {
     let budget = text.chars().count().saturating_mul(4).clamp(192, 4096);
     u32::try_from(budget).unwrap_or(4096)
+}
+
+/// The output budget for a rewrite: a translation takes more room than its original, and a short
+/// note can become a letter.
+pub fn max_rewrite_tokens(selected: &str) -> u32 {
+    let budget = selected.chars().count().saturating_mul(3).saturating_add(1024).min(8192);
+    u32::try_from(budget).unwrap_or(8192)
 }
 
 /// Whether to insert the text as recognized without asking the model: there are no more than

@@ -15,7 +15,8 @@ export function countWords(text: string) {
 }
 
 export function totals(all: HistoryItem[]) {
-  const items = all.filter((item) => !item.failed);
+  // a rewrite is not text the user spoke
+  const items = all.filter((item) => !item.failed && item.original === null);
   let words = 0;
   let seconds = 0;
   for (const item of items) {

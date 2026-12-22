@@ -8,8 +8,8 @@ export function narrow(items: HistoryItem[], query: string, filter: Filter) {
   const q = query.trim().toLowerCase();
   return items.filter(
     (item) =>
-      (filter === 'all' || item.recognized !== null) &&
-      (!q || [item.text, item.recognized, item.app].some((field) => field?.toLowerCase().includes(q))),
+      (filter === 'all' || (item.recognized !== null && item.original === null)) &&
+      (!q || [item.text, item.recognized, item.original, item.app].some((field) => field?.toLowerCase().includes(q))),
   );
 }
 

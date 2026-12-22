@@ -40,6 +40,11 @@ fixes punctuation, but never adds words of its own; its answer is checked before
 It works with OpenRouter, Vercel AI Gateway, OpenAI, DeepSeek, Inference.net, a model on your own
 computer, or any OpenAI-compatible address. Its instructions can be edited.
 
+**Change text by saying how.** Select some text, tap the right Command key (right Ctrl on Windows
+and Linux), and say what to do with it: "make it politer", "in English", "Friday, not Thursday".
+The language model's version takes its place, and undo brings the old one back. Where text
+cannot be edited, such as a web page, the new version is copied instead.
+
 **A dictionary that learns.** Add words yourself, or fix a word right after a dictation and 道
 offers to remember the fix.
 
@@ -47,7 +52,7 @@ offers to remember the fix.
 could not be recognized, say because you were offline, is kept in History until you try again or
 delete it.
 
-**Your key.** Any modifier key on its own, or a key combination.
+**Your keys.** Any modifier key on its own, or a key combination, for each of the two.
 
 **Live model lists.** The models each service offers are read from the service, so new ones
 show up without an update.
@@ -62,10 +67,12 @@ Chinese.
 | On-device recognition | Nothing. The recording stays on your computer. |
 | Online recognition | The recording, its language, the name of the app you are typing in, and up to 50 words picked from your screen. |
 | Cleanup | The recognized text, the app's name and words picked from your screen. |
+| Changing selected text | The text you selected, as it is, what you said to do with it, the app's name and words picked from your screen. |
 | Cleanup, with the options turned on | Also the text around the cursor (400 characters before, 120 after) or up to 4,000 characters of the window you are dictating into. Both options are off by default. |
 
 - Password fields are never read. Links, email addresses and anything that looks like a secret
-  are replaced before text leaves your computer.
+  are replaced before text leaves your computer, except in text you select to be changed: it
+  has to come back whole.
 - Requests through OpenRouter only go to providers that do not train on them.
 - API keys are kept in the system's keychain.
 - Settings has a note on what is sent, and nothing you say goes online before you have read it.

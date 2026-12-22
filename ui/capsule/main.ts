@@ -32,18 +32,21 @@ const cancel = el<HTMLButtonElement>('cancel');
 const finish = el<HTMLButtonElement>('finish');
 const again = el<HTMLButtonElement>('again');
 const quiet = el<HTMLParagraphElement>('quiet');
+const tag = el('tag');
 // the pill's edge glows with the voice
 const glow = el('glow');
 const meter = new Meter(el<HTMLCanvasElement>('meter'), (level) => (glow.style.opacity = level.toFixed(2)));
 
 let strings = messageStrings(savedLang());
-let state: DictationState = { phase: 'idle', message: null };
+let state: DictationState = { phase: 'idle', rewrites: false, message: null };
 let quietTimer = 0;
 
 function render() {
   const { phase, message } = state;
   // a message comes over the work on other dictations, which goes on behind it
   pill.dataset.phase = message ? 'message' : phase;
+  pill.toggleAttribute('data-rewrites', state.rewrites);
+  tag.textContent = strings.rewrite;
   if (phase !== 'idle' && phase !== 'recording') phaseLabel.textContent = strings[phase];
   if (message) [messageWhat.textContent, messageWhy.textContent] = messageLines(message, strings);
   pill.toggleAttribute('data-brief', message?.step === 'cancelled');

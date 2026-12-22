@@ -1,4 +1,4 @@
-//! What the user picked to start and stop dictation, and how it is written in the settings.
+//! A key the user picked, to dictate or to rewrite, and how it is written in the settings.
 //!
 //! Two kinds: a modifier tapped on its own ("rightAlt", "leftCmd", "fn"), which takes nothing
 //! away from shortcuts, or a key combination ("Cmd+Shift+Space", "F5"), which the app in front
@@ -10,7 +10,7 @@ use std::str::FromStr;
 use handy_keys::{Key, Modifiers};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// The key, or keys, that start and stop dictation.
+/// The key, or keys, that start and stop a recording.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Hotkey {
     /// One modifier, on one side, pressed and released with nothing else in between.
@@ -83,6 +83,19 @@ const REPORTED_WITH_FN: [Key; 9] = [
 ];
 
 impl Hotkey {
+    /// The key for rewriting the selection until the user picks one: beside the dictation key, and
+    /// as rarely used on its own. Right Command on a Mac; elsewhere Right Control, since a lone
+    /// Windows key opens a menu.
+    pub const REWRITE: Hotkey =
+        Hotkey::Tap(if cfg!(target_os = "macos") { Modifiers::CMD_RIGHT } else { Modifiers::CTRL_RIGHT });
+
+    pub(super) fn as_combo(self) -> Option<handy_keys::Hotkey> {
+        match self {
+            Hotkey::Combo(combo) => Some(combo),
+            Hotkey::Tap(_) => None,
+        }
+    }
+
     /// A key combination as recorded: either side of a modifier counts, so Left ⌘ + Shift + K
     /// becomes ⌘⇧K.
     pub fn combo(modifiers: Modifiers, key: Key) -> Self {

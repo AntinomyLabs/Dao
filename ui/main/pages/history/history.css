@@ -15,6 +15,7 @@
 }
 .h-time { padding-top: 1px; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
 .h-text { line-height: 1.6; text-wrap: pretty; }
+.h-text, .h-heard p { white-space: pre-line; } /* lists and paragraphs, as they went in */
 .h-failed { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--text-2); }
 .h-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 4px; color: var(--text-3); font-size: 12px; }
 
@@ -50,6 +51,7 @@
   animation: enter 240ms var(--ease);
 }
 .h-heard-label { color: var(--text-3); font-size: 12px; }
+.h-heard p + .h-heard-label { margin-top: 8px; }
 .h-heard .btn { margin-top: 6px; }
 
 /* copy and delete appear on hover, and always when there is no pointer to hover with */

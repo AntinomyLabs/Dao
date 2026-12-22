@@ -10,7 +10,7 @@ use tauri::AppHandle;
 use super::line::{Line, View};
 use super::message::Message;
 use super::take::Take;
-use crate::events::{self, Phase};
+use crate::events::{self, DictationState, Phase};
 use crate::{tray, windows};
 
 pub(super) struct Shared {
@@ -29,9 +29,8 @@ impl Shared {
         Self { app, line: Mutex::new(line), changed: Condvar::new(), shown }
     }
 
-    pub fn state(&self) -> (Phase, Option<Message>) {
-        let View { phase, message } = self.line().view();
-        (phase, message.map(|(_, message)| message))
+    pub fn state(&self) -> DictationState {
+        self.line().view().state
     }
 
     pub fn holds(&self, job: u64) -> bool {
@@ -100,19 +99,23 @@ impl Shared {
         if view == *shown {
             return;
         }
-        let begins = view.phase == Phase::Recording && shown.phase != Phase::Recording;
-        if begins || (has_capsule(&view) && !has_capsule(&shown)) {
+        let is_recording = view.state.phase == Phase::Recording;
+        let was_recording = shown.state.phase == Phase::Recording;
+        let (has_capsule, had_capsule) = (has_capsule(&view.state), has_capsule(&shown.state));
+        if (is_recording && !was_recording) || (has_capsule && !had_capsule) {
             windows::show_capsule(&self.app); // on the screen the pointer is on now
         }
-        events::state(&self.app, view.phase, view.message.as_ref().map(|(_, message)| message));
-        if !has_capsule(&view) && has_capsule(&shown) {
+        events::state(&self.app, &view.state);
+        if !has_capsule && had_capsule {
             windows::hide_capsule(&self.app);
         }
-        if (view.phase == Phase::Recording) != (shown.phase == Phase::Recording) {
-            tray::show_recording(&self.app, view.phase == Phase::Recording);
+        if is_recording != was_recording {
+            tray::show_recording(&self.app, is_recording);
         }
-        if let Some((number, message)) = view.message.as_ref().filter(|_| view.message != shown.message) {
-            self.expire(*number, message.lasts());
+        if let (Some(number), Some(message)) = (view.message, &view.state.message)
+            && view.message != shown.message
+        {
+            self.expire(number, message.lasts());
         }
         *shown = view;
     }
@@ -129,6 +132,6 @@ impl Shared {
 
 /// The capsule goes away while the text is typed: it never has focus, but gone it is not in a
 /// screenshot or in the way of a focus change the paste may cause.
-fn has_capsule(view: &View) -> bool {
-    view.message.is_some() || matches!(view.phase, Phase::Recording | Phase::Transcribing | Phase::Polishing)
+fn has_capsule(state: &DictationState) -> bool {
+    state.message.is_some() || !matches!(state.phase, Phase::Idle | Phase::Inserting)
 }

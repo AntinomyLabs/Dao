@@ -1,6 +1,6 @@
 /* The capsule: a thin pill on the block colour in a see-through 380×56 window, near the bottom
    of the screen. data-phase on .pill picks what shows: recording, transcribing, polishing,
-   inserting, message or idle. The pill pops in, changes width with the phase, and glows with
+   rewriting, inserting, message or idle. The pill pops in, changes width with the phase, and glows with
    the voice (.glow). Hidden parts use display: none, so
    their animations stop with them. */
 
@@ -74,6 +74,17 @@ body {
 .finish { background: var(--fg); color: var(--bg); }
 .finish:hover { background: #fff; transform: scale(1.08); }
 
+/* ---------- "Rewrite", beside the meter ---------- */
+.tag {
+  flex: none;
+  display: none;
+  padding: 3px 6px;
+  border-radius: 7px;
+  background: rgba(235, 236, 236, 0.14);
+  line-height: 1;
+  white-space: nowrap;
+}
+
 /* ---------- the middle: meter, phase or message ---------- */
 .middle { position: relative; flex: 1; min-width: 0; height: 100%; }
 .meter { position: absolute; left: 0; top: 6px; width: 100%; height: calc(100% - 12px); display: block; }
@@ -135,11 +146,17 @@ body {
 [data-phase="recording"] .meter { visibility: visible; }
 [data-phase="recording"][data-quiet] .meter { visibility: hidden; }
 [data-phase="recording"][data-quiet] .quiet { display: flex; }
-/* transcribing, polishing, inserting: the phase and ✕, a little narrower; ✓ keeps its place so the label stays centred */
+/* what is said will change the selected text: the pill says so, and grows by as much */
+[data-phase="recording"][data-rewrites] { width: auto; }
+[data-phase="recording"][data-rewrites] .tag { display: block; }
+/* its width, not a flex basis: WebKit leaves that out of the pill's own width */
+[data-phase="recording"][data-rewrites] .middle { flex: none; width: 110px; }
+/* transcribing, polishing, rewriting, inserting: the phase and ✕, a little narrower; ✓ keeps its place so the label stays centred */
 .pill:not([data-phase="recording"]) .finish { visibility: hidden; }
-[data-phase="transcribing"], [data-phase="polishing"], [data-phase="inserting"] { width: 150px; }
+[data-phase="transcribing"], [data-phase="polishing"], [data-phase="rewriting"], [data-phase="inserting"] { width: 150px; }
 [data-phase="transcribing"] .phase,
 [data-phase="polishing"] .phase,
+[data-phase="rewriting"] .phase,
 [data-phase="inserting"] .phase { display: flex; }
 /* message: the text alone, the pill opened up to two lines */
 [data-phase="message"] { width: 364px; height: 46px; border-radius: 23px; }

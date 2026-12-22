@@ -4,7 +4,7 @@
 import { getDictationState, getHistory, on, type DictationState, type HistoryItem } from '../../shared/api';
 import { createStore } from './store';
 
-export const dictation = createStore<DictationState>({ phase: 'idle', message: null });
+export const dictation = createStore<DictationState>({ phase: 'idle', rewrites: false, message: null });
 
 /** Shown on Home whether or not history is saved. */
 export const lastDictation = createStore<HistoryItem | null>(null);

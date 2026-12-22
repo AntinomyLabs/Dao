@@ -14,7 +14,7 @@ export function Dictate() {
 
   return (
     <>
-      <OnlinePaused />
+      <OnlinePaused rewrites />
       <SectionHead id="after-title" title={t.after.title} />
       <Choice
         name="after"

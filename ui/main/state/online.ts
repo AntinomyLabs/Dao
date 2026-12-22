@@ -24,11 +24,14 @@ export function isOnThisNetwork(url: string): boolean {
 
 const recognitionOnline = (s: Settings) => s.recognition === 'openai' || s.recognition === 'openrouter';
 // an empty address (Custom before one is typed) sends nothing anywhere
-const languageModelOnline = (s: Settings) =>
-  s.afterRecognition !== 'asSpoken' && s.llmBaseUrl.trim() !== '' && !isOnThisNetwork(s.llmBaseUrl);
+const languageModelIsOnline = (s: Settings) => s.llmBaseUrl.trim() !== '' && !isOnThisNetwork(s.llmBaseUrl);
+const languageModelOnline = (s: Settings) => s.afterRecognition !== 'asSpoken' && languageModelIsOnline(s);
 
 /** With these settings, audio or text goes to a service on the internet. */
 export const isOnline = (s: Settings) => recognitionOnline(s) || languageModelOnline(s);
+
+/** A rewrite would go to one. It has a key from the start, so this alone is no reason to ask. */
+export const rewritesOnline = (s: Settings) => s.rewriteHotkey !== null && languageModelIsOnline(s);
 
 /** Saving `patch` would start sending something online that was not sent before. */
 export function startsOnline(before: Settings, patch: Partial<Settings>): boolean {

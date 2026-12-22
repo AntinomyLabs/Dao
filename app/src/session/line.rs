@@ -6,10 +6,12 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use super::message::Message;
-use crate::events::Phase;
+use crate::events::{DictationState, Phase};
 
 pub(super) struct Line<T> {
     recording: bool,
+    /// That recording says what to do with the selected text.
+    rewrites: bool,
     jobs: VecDeque<Job<T>>,
     last_number: u64,
     /// The number at which the last recording began.
@@ -38,14 +40,21 @@ struct Notice<T> {
 /// What the windows show. Two of these differ when there is something new to show.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct View {
-    pub phase: Phase,
-    /// With its number: the same words said twice are two messages.
-    pub message: Option<(u64, Message)>,
+    pub state: DictationState,
+    /// The message's number: the same words said twice are two messages.
+    pub message: Option<u64>,
 }
 
 impl<T> Default for Line<T> {
     fn default() -> Self {
-        Self { recording: false, jobs: VecDeque::new(), last_number: 0, last_started: 0, notices: VecDeque::new() }
+        Self {
+            recording: false,
+            rewrites: false,
+            jobs: VecDeque::new(),
+            last_number: 0,
+            last_started: 0,
+            notices: VecDeque::new(),
+        }
     }
 }
 
@@ -62,13 +71,19 @@ impl<T> Line<T> {
     /// A message waits while the user speaks, and is shown over the work of those in line.
     pub fn view(&self) -> View {
         let notice = self.notices.front().filter(|_| !self.recording);
-        View { phase: self.phase(), message: notice.map(|notice| (notice.number, notice.message.clone())) }
+        let state = DictationState {
+            phase: self.phase(),
+            rewrites: self.recording && self.rewrites,
+            message: notice.map(|notice| notice.message.clone()),
+        };
+        View { state, message: notice.map(|notice| notice.number) }
     }
 
     /// The user moved on: what the capsule said before is over, but for a failed recording that
     /// is kept nowhere else.
-    pub fn start_recording(&mut self) {
+    pub fn start_recording(&mut self, rewrites: bool) {
         self.recording = true;
+        self.rewrites = rewrites;
         self.last_started = self.next_number();
         self.notices.retain(|notice| notice.message.is_last_chance());
     }
@@ -167,7 +182,7 @@ mod tests {
     }
 
     fn said(line: &Line<Name>) -> Option<Step> {
-        line.view().message.map(|(_, message)| message.step)
+        line.view().state.message.map(|message| message.step)
     }
 
     fn names(takes: Vec<Arc<Name>>) -> Vec<&'static str> {
@@ -177,13 +192,13 @@ mod tests {
     #[test]
     fn the_next_one_may_record_while_the_last_is_worked_on() {
         let mut line = line();
-        line.start_recording();
+        line.start_recording(false);
         assert_eq!(line.phase(), Phase::Recording);
         line.stop_recording();
         let first = line.join(Arc::new(Name("first")));
         assert_eq!(line.phase(), Phase::Transcribing);
 
-        line.start_recording();
+        line.start_recording(false);
         line.set_phase(first, Phase::Polishing);
         assert_eq!(line.phase(), Phase::Recording, "what the user is doing comes first");
         line.stop_recording();
@@ -214,6 +229,17 @@ mod tests {
     }
 
     #[test]
+    fn the_capsule_knows_what_is_being_recorded() {
+        let mut line = line();
+        line.start_recording(true);
+        assert!(line.view().state.rewrites);
+        line.stop_recording();
+        assert!(!line.view().state.rewrites, "from here on the phase says it");
+        line.start_recording(false);
+        assert!(!line.view().state.rewrites);
+    }
+
+    #[test]
     fn a_text_being_typed_cannot_be_cancelled_any_more() {
         let mut line = line();
         let typing = line.join(Arc::new(Name("typing")));
@@ -226,12 +252,12 @@ mod tests {
     #[test]
     fn a_message_waits_until_the_user_stops_speaking() {
         let mut line = line();
-        line.start_recording();
+        line.start_recording(false);
         line.say(Message::plain(Step::NoSpeech), Vec::new());
         assert_eq!(said(&line), None);
         line.stop_recording();
         assert_eq!(said(&line), Some(Step::NoSpeech));
-        line.start_recording();
+        line.start_recording(false);
         line.stop_recording();
         assert_eq!(said(&line), None, "speaking again ends it");
     }
@@ -259,7 +285,7 @@ mod tests {
         let mut line = line();
         line.say(failed(), vec![Arc::new(Name("unsaved"))]);
         line.say(Message { saved: true, ..failed() }, vec![Arc::new(Name("in History"))]);
-        line.start_recording();
+        line.start_recording(false);
         line.stop_recording();
         assert_eq!(names(line.take_back()), ["unsaved"]);
         assert_eq!(said(&line), None);
@@ -268,11 +294,11 @@ mod tests {
     #[test]
     fn dictations_overlap_when_one_begins_before_the_other_is_done() {
         let mut line = line();
-        line.start_recording();
+        line.start_recording(false);
         line.stop_recording();
         let first = line.join(Arc::new(Name("first")));
         assert!(!line.overlaps(first));
-        line.start_recording();
+        line.start_recording(false);
         assert!(line.overlaps(first), "the user may be elsewhere by now");
         line.stop_recording();
         let second = line.join(Arc::new(Name("second")));
@@ -295,9 +321,9 @@ mod tests {
     fn an_old_message_running_out_does_not_end_a_newer_one() {
         let mut line = line();
         line.say(Message::plain(Step::NoSpeech), Vec::new());
-        let (old, _) = line.view().message.unwrap();
+        let old = line.view().message.unwrap();
         line.say(Message::plain(Step::NoSpeech), vec![Arc::new(Name("kept"))]);
-        assert_ne!(line.view().message.unwrap().0, old, "the same words again are a new message");
+        assert_ne!(line.view().message.unwrap(), old, "the same words again are a new message");
         line.expire(old);
         assert_eq!(said(&line), Some(Step::NoSpeech));
         assert_eq!(names(line.take_back()), ["kept"]);

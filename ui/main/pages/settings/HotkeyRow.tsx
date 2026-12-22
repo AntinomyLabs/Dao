@@ -1,22 +1,71 @@
 import { useEffect, useState } from 'react';
-import { recordHotkey, stopRecordingHotkey } from '../../../shared/api';
+import { recordHotkey, stopRecordingHotkey, type Hotkey } from '../../../shared/api';
 import { Button } from '../../components/Button';
 import { KeyHint } from '../../components/KeyHint';
 import { Row } from '../../components/Row';
 import { useT } from '../../i18n';
-import { commandKeys, DEFAULT_HOTKEY, hotkeyCaps, hotkeyName } from '../../lib/hotkey';
+import { commandKeys, DEFAULT_HOTKEY, defaultRewriteHotkey, hotkeyCaps, hotkeyName } from '../../lib/hotkey';
 import { appInfo } from '../../state/app';
-import { setSetting, useSetting } from '../../state/settings';
+import { getSetting, setSetting, useSetting } from '../../state/settings';
 import type { Strings } from '../../strings';
 
-/** The dictation key as key caps; Change listens for the next keys pressed and takes them. */
-export function HotkeyRow() {
+export function DictationKeyRow() {
   const t = useT();
-  const hotkey = useSetting('hotkey');
+  const { platform } = appInfo();
+  const example = (key: Hotkey) => hotkeyName(key, platform, t);
+  const [tap, combo] = platform === 'macos' ? ['leftAlt', 'Shift+Cmd+Space'] : ['leftCtrl', 'Ctrl+Opt+D'];
+  return (
+    <HotkeyRow
+      setting="hotkey"
+      other="rewriteHotkey"
+      title={t.hotkey.title}
+      note={t.hotkey.note(example(tap), example(combo))}
+      standard={DEFAULT_HOTKEY}
+    />
+  );
+}
+
+export function RewriteKeyRow() {
+  const t = useT();
+  return (
+    <HotkeyRow
+      setting="rewriteHotkey"
+      other="hotkey"
+      title={t.hotkey.rewriteTitle}
+      note={t.hotkey.rewriteNote}
+      standard={defaultRewriteHotkey(appInfo().platform)}
+      canBeOff
+    />
+  );
+}
+
+type HotkeySetting = 'hotkey' | 'rewriteHotkey';
+
+interface Props {
+  setting: HotkeySetting;
+  /** The one whose key this one cannot have. */
+  other: HotkeySetting;
+  title: string;
+  note: string;
+  /** The key it has until changed, and that Reset brings back. */
+  standard: Hotkey;
+  canBeOff?: boolean;
+}
+
+/** A hotkey as key caps; Change listens for the next keys pressed and takes them. */
+function HotkeyRow({ setting, other, title, note, standard, canBeOff }: Props) {
+  const t = useT();
+  const hotkey = useSetting(setting);
   const platform = appInfo().platform;
   const [recording, setRecording] = useState(false);
   // why the keys just pressed can't be used, as the Rust side says it
   const [problem, setProblem] = useState<string | null>(null);
+
+  const save = (next: Hotkey | null) => {
+    const taken = next !== null && next === getSetting(other);
+    setProblem(taken ? 'taken' : null);
+    if (!taken) void setSetting(setting, next as Hotkey);
+  };
 
   const record = async () => {
     // Space or Return pressed while recording would otherwise click Change again
@@ -25,7 +74,7 @@ export function HotkeyRow() {
     setRecording(true);
     try {
       const next = await recordHotkey();
-      if (next) void setSetting('hotkey', next);
+      if (next) save(next);
     } catch (reason) {
       setProblem(String(reason));
     } finally {
@@ -44,39 +93,42 @@ export function HotkeyRow() {
     };
   }, [recording]);
 
-  const mac = platform === 'macos';
-  const example = (key: string) => hotkeyName(key, platform, t);
-  const note = (
+  const fullNote = (
     <>
-      {t.hotkey.note(example(mac ? 'rightCmd' : 'rightCtrl'), example(mac ? 'Shift+Cmd+Space' : 'Ctrl+Opt+D'))}
+      {note}
       {problem && (
         <span className="row-hint" role="alert">
           {problemText(problem, t, commandKeys(platform))}
         </span>
       )}
       {/* macOS has its own use for a lone fn press, which would come along with each dictation */}
-      {hotkey === 'fn' && mac && <span className="row-hint">{t.hotkey.fnHint}</span>}
+      {hotkey === 'fn' && platform === 'macos' && <span className="row-hint">{t.hotkey.fnHint}</span>}
     </>
   );
 
   return (
-    <Row id="hotkey" title={t.hotkey.title} note={note}>
+    <Row id={setting} title={title} note={fullNote}>
       {recording ? (
         <span className="hotkey-listening" aria-live="polite">
           <KeyHint text={t.hotkey.listening} keyName="Esc" />
         </span>
       ) : (
         <span className="hotkey-caps">
-          {hotkeyCaps(hotkey, platform, t).map((cap, i) => (
-            <kbd key={i} className="kbd">
-              {cap}
-            </kbd>
-          ))}
+          {hotkey === null
+            ? t.hotkey.off
+            : hotkeyCaps(hotkey, platform, t).map((cap, i) => (
+                <kbd key={i} className="kbd">
+                  {cap}
+                </kbd>
+              ))}
         </span>
       )}
-      {hotkey !== DEFAULT_HOTKEY && !recording && (
-        <Button small variant="quiet" label={t.hotkey.reset} onClick={() => setSetting('hotkey', DEFAULT_HOTKEY)} />
-      )}
+      {!recording &&
+        (canBeOff && hotkey !== null ? (
+          <Button small variant="quiet" label={t.hotkey.turnOff} onClick={() => save(null)} />
+        ) : (
+          hotkey !== standard && <Button small variant="quiet" label={t.hotkey.reset} onClick={() => save(standard)} />
+        ))}
       <Button small label={t.hotkey.change} busy={recording} onClick={record} />
     </Row>
   );

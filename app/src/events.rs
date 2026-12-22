@@ -13,14 +13,20 @@ pub enum Phase {
     Idle,
     Recording,
     Transcribing,
+    /// The language model cleans up what was said.
     Polishing,
+    /// The language model changes the selected text as told.
+    Rewriting,
     Inserting,
 }
 
-#[derive(Clone, Serialize)]
-struct DictationState<'a> {
-    phase: Phase,
-    message: Option<&'a Message>,
+/// What the windows show. Matches `DictationState` in ui/shared/api.ts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DictationState {
+    pub phase: Phase,
+    /// Recording what to do with the selected text, not a dictation.
+    pub rewrites: bool,
+    pub message: Option<Message>,
 }
 
 #[derive(Clone, Serialize)]
@@ -42,8 +48,8 @@ pub struct ModelDownload<'a> {
     pub error: Option<Why>,
 }
 
-pub fn state(app: &AppHandle, phase: Phase, message: Option<&Message>) {
-    emit(app, "dictation-state", DictationState { phase, message });
+pub fn state(app: &AppHandle, state: &DictationState) {
+    emit(app, "dictation-state", state);
 }
 
 /// Only the capsule draws the level, so only it gets this 30-times-a-second event.

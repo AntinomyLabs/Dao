@@ -46,13 +46,18 @@ let messageTimer = 0;
 // `?fail`: recognition fails until Retry; `?mute`: the microphone gives no sound
 const fails = location.search.includes('fail');
 const mute = location.search.includes('mute');
+// `?rewrite`, or Right Command (Right Control): what is said is about the selected text
+let rewrites = location.search.includes('rewrite');
+let practice: string | null = null;
 let atHand: HistoryItem | null = null;
+
+const state = (message: CapsuleMessage | null = null): DictationState => ({ phase, rewrites: rewrites && phase === 'recording', message });
 
 function setPhase(next: Phase, message: CapsuleMessage | null = null) {
   phase = next;
   clearTimeout(messageTimer);
   if (message) messageTimer = window.setTimeout(() => setPhase('idle'), message.button ? 6000 : 3200);
-  emit('dictation-state', { phase, message } satisfies DictationState);
+  emit('dictation-state', state(message));
 }
 
 const say = (message: Partial<CapsuleMessage> & Pick<CapsuleMessage, 'step'>) =>
@@ -86,6 +91,7 @@ async function finish() {
     at: Date.now(),
     text: '',
     recognized: null,
+    original: null,
     app: 'Notes',
     seconds: 3.4,
     failed: { cause: 'network', detail: 'network error' },
@@ -108,15 +114,17 @@ function put(item: HistoryItem) {
 async function recognize(item: HistoryItem) {
   setPhase('transcribing');
   await wait(700);
-  const polish = settings.afterRecognition !== 'asSpoken';
-  if (polish) {
-    setPhase('polishing');
+  const polish = !rewrites && settings.afterRecognition !== 'asSpoken';
+  if (polish || rewrites) {
+    setPhase(rewrites ? 'rewriting' : 'polishing');
     await wait(900);
   }
   setPhase('inserting');
   await wait(150);
   const text = data.samples[history.length % data.samples.length];
-  const done = { ...item, text, recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null, failed: null };
+  const told = { text: '不好意思，这个需求目前时间不太够，恐怕做不了。', recognized: '客气一点', original: practice ?? '这个需求做不了，时间不够。', app: practice ? null : 'Notes' };
+  const said = { text, recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null };
+  const done = { ...item, ...(rewrites ? told : said), failed: null };
   if (settings.saveHistory) put(done);
   else emit('dictation-done', done);
   // every third one shows how the capsule carries a message
@@ -278,13 +286,16 @@ const commands: Record<string, (args: Args) => unknown> = {
     return modelList(String(listFor), refresh === true);
   },
 
-  get_dictation_state: () => ({ phase, message: null }),
+  get_dictation_state: () => state(),
+  practise_rewrite: ({ sample }) => {
+    practice = sample as string | null;
+  },
   cancel_download: () => {},
   toggle_dictation: () => (phase === 'idle' ? startRecording() : finish()),
   finish_dictation: () => finish(),
   cancel_dictation: () => {
     stopRecording();
-    atHand = { id: `h${Date.now()}`, at: Date.now(), text: '', recognized: null, app: 'Notes', seconds: 3.4, failed: null };
+    atHand = { id: `h${Date.now()}`, at: Date.now(), text: '', recognized: null, original: null, app: 'Notes', seconds: 3.4, failed: null };
     say({ step: 'cancelled', button: 'undo' });
   },
   take_back_dictation: () => {
@@ -293,6 +304,14 @@ const commands: Record<string, (args: Args) => unknown> = {
   },
   set_interface_language: () => {},
 };
+
+// the keys a set-up app hears everywhere, here in this window alone
+addEventListener('keyup', ({ code }) => {
+  const isRewrite = code === 'MetaRight' || code === 'ControlRight';
+  if (!isRewrite && code !== 'AltRight') return;
+  if (phase === 'idle') rewrites = isRewrite;
+  void commands.toggle_dictation({});
+});
 
 /** As the Rust side does: another language model service brings its own address and model. */
 function updateSettings(patch: Partial<Settings>): Settings {

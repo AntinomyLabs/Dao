@@ -8,7 +8,7 @@ mod window;
 
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
-use super::{FocusTarget, FocusedText, Reach, WindowRead};
+use super::{FocusTarget, FocusedText, Reach, Selected, WindowRead};
 use crate::com::ensure_mta;
 use uia::{Element, cache_request, facts, with_automation};
 
@@ -55,6 +55,11 @@ pub(super) fn focused_target() -> Option<FocusTarget> {
 pub(super) fn snapshot(target: &FocusTarget) -> FocusedText {
     ensure_mta();
     target.handle.element.as_ref().map(|element| text::snapshot(&element.0)).unwrap_or_default()
+}
+
+pub(super) fn selected(target: &FocusTarget, limit: usize) -> Selected {
+    ensure_mta();
+    target.handle.element.as_ref().map_or(Selected::Unknown, |element| text::selected(&element.0, limit))
 }
 
 pub(super) fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(String, String)> {

@@ -6,7 +6,7 @@ import { SettingToggle } from '../../components/SettingToggle';
 import { setLang, useLang, useT } from '../../i18n';
 import { LANGUAGES } from '../../lib/options';
 import { setSetting, useSetting } from '../../state/settings';
-import { HotkeyRow } from './HotkeyRow';
+import { DictationKeyRow, RewriteKeyRow } from './HotkeyRow';
 import { MicrophoneRow } from './MicrophoneRow';
 
 export function General() {
@@ -35,7 +35,8 @@ export function General() {
       </Section>
 
       <Section title={t.general.input}>
-        <HotkeyRow />
+        <DictationKeyRow />
+        <RewriteKeyRow />
         <MicrophoneRow />
       </Section>
 

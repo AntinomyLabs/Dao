@@ -12,6 +12,7 @@
 //! - `refocus(&FocusTarget)` gives the target's element keyboard focus again
 //! - `InputSwitch::to_plain()` / `is_switched()` / `restore()` (macOS leaves CJK input methods for the paste)
 //! - `press_paste(&FocusTarget) -> Result<(), String>`
+//! - `copy_selection() -> Option<String>`: what the app in front copies, where asking is safe
 //! - `can_wait_here() -> bool`: this thread may wait for a pending restore (on macOS the
 //!   restore runs on the main thread, so the main thread must not wait for it)
 
@@ -19,6 +20,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod selection;
 #[cfg(target_os = "windows")]
 mod windows;
 
@@ -29,11 +31,12 @@ use macos as sys;
 #[cfg(target_os = "windows")]
 use windows as sys;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::focus::{self, FocusTarget, Reach};
+pub use selection::{NoSelection, Selection, replace_selection, selection};
 
 /// How an insertion ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,17 +76,34 @@ const RESTORE_AFTER: Duration = Duration::from_millis(700);
 const RESTORE_AT_LAST: Duration = Duration::from_millis(1_500);
 const LOOK_EVERY: Duration = Duration::from_millis(50);
 
-/// One insertion at a time, each after the previous one's clipboard restore.
-static TURN: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+/// The clipboard being put back after an insertion.
+type Restore = Option<JoinHandle<()>>;
 
-/// Our own paste keys pass the hotkey's listener within this time.
+/// One use of the clipboard at a time, each after the previous one's restore.
+fn my_turn() -> MutexGuard<'static, Restore> {
+    static TURN: Mutex<Restore> = Mutex::new(None);
+    let mut pending = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(restore) = pending.take()
+        && sys::can_wait_here()
+    {
+        let _ = restore.join();
+    }
+    pending
+}
+
+/// Our own copy and paste keys pass the hotkeys' listener within this time.
 const OWN_KEYS: Duration = Duration::from_millis(100);
-static PASTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+static PRESSED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// The key events of this moment are most likely our own paste shortcut.
-pub(crate) fn is_pasting() -> bool {
-    let at = *PASTED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+/// The key events of this moment are most likely our own copy or paste shortcut.
+pub(crate) fn is_pressing_keys() -> bool {
+    let at = *PRESSED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     at.is_some_and(|at| at.elapsed() < OWN_KEYS)
+}
+
+/// To be called right before pressing any.
+fn will_press_keys() {
+    *PRESSED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
 }
 
 /// Inserts `text` into `target`'s field by pasting it, then restores the clipboard in the
@@ -94,13 +114,7 @@ pub(crate) fn is_pasting() -> bool {
 /// is no target, and when the target is not a text field as far as the system can tell. The
 /// latter still gets the paste while its app is in front, since some fields do not say so.
 pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_without_field: bool) -> InsertOutcome {
-    let mut pending = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(restore) = pending.take()
-        && sys::can_wait_here()
-    {
-        let _ = restore.join();
-    }
-
+    let turn = my_turn();
     // 道's own windows take a paste only into a real text field.
     let target = target.filter(|target| !target.is_own_app() || focus::is_editable(target));
     let Some(target) = target else {
@@ -109,13 +123,20 @@ pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_without_field:
         }
         return leave(text);
     };
+    paste(turn, text, target, keep_without_field, &|| ready_to_paste(target))
+}
 
+/// Pastes `text` in `target`'s app if `is_ready` says so once that app is in front; else leaves
+/// it on the clipboard.
+fn paste(
+    mut turn: MutexGuard<'_, Restore>,
+    text: &str,
+    target: &FocusTarget,
+    keep_without_field: bool,
+    is_ready: &dyn Fn() -> bool,
+) -> InsertOutcome {
     // Every format the clipboard holds (rich text, images, files), not just plain text.
     let saved = sys::save_clipboard();
-    let mark = match sys::put_text(text, Purpose::Paste) {
-        Ok(mark) => mark,
-        Err(e) => return InsertOutcome::Failed(e),
-    };
     // The user may be in another app by now: borrow the front for the paste, then give it back.
     let elsewhere = focus::focused_target().filter(|now| now.pid != target.pid && target.pid != 0);
     sys::activate(target);
@@ -130,14 +151,22 @@ pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_without_field:
             sys::activate(&there);
         }
     };
-    if !ready_to_paste(target) {
+    if !is_ready() {
         input.restore();
         go_back();
-        log::info!("insert: focus moved before the paste; text left on the clipboard");
+        log::info!("insert: focus or selection moved before the paste; text left on the clipboard");
         return leave(text);
     }
+    let mark = match sys::put_text(text, Purpose::Paste) {
+        Ok(mark) => mark,
+        Err(e) => {
+            input.restore();
+            go_back();
+            return InsertOutcome::Failed(e);
+        }
+    };
     let arrival = Arrival::before(target, text);
-    *PASTED_AT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Instant::now());
+    will_press_keys();
     if let Err(e) = sys::press_paste(target) {
         input.restore();
         go_back();
@@ -162,7 +191,7 @@ pub fn insert_text(text: &str, target: Option<&FocusTarget>, keep_without_field:
         }
     });
     match restore {
-        Ok(handle) => *pending = Some(handle),
+        Ok(handle) => *turn = Some(handle),
         Err(e) => log::warn!("insert: clipboard will not be restored: {e}"),
     }
     if unsure { InsertOutcome::Unsure } else { InsertOutcome::Inserted }

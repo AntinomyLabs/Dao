@@ -26,6 +26,11 @@ impl Take {
         Self { id: uuid::Uuid::new_v4().to_string(), at: now_millis(), audio, has_gap, capture, is_typed: true }
     }
 
+    /// It says what to do with the text selected then.
+    pub(super) fn is_rewrite(&self) -> bool {
+        self.capture.subject.is_some()
+    }
+
     /// The app dictated into.
     pub fn app_name(&self) -> Option<&str> {
         self.capture.context.app_name.as_deref()

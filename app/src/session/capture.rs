@@ -10,11 +10,15 @@ use cloud::transcription::{OpenAiTranscriber, OpenRouterTranscriber};
 use dictation::{AppCategory, CursorText, FocusContext};
 use platform::focus::{self, FocusTarget, WindowRead};
 
+use super::rewrite::Subject;
+
 use crate::settings::{AfterRecognition, RecognitionProvider, Settings};
 
 pub(super) struct Capture {
     /// The field to insert into; `None` when nothing editable outside this app has focus.
     pub target: Option<FocusTarget>,
+    /// The text to rewrite: what is said is about it. `None` for a dictation.
+    pub subject: Option<Subject>,
     /// Words from the focused field: recognition hints and spellings to fix toward.
     pub focused_terms: Vec<String>,
     /// What the language model may see. Window text is added when recording stops.
@@ -54,12 +58,13 @@ impl Drop for WindowReading {
 
 impl Capture {
     /// `dictionary`: the user's terms, which the language model hears about first.
-    pub fn begin(settings: &Settings, dictionary: &[String]) -> Self {
-        warm_connections(settings);
+    pub fn begin(settings: &Settings, dictionary: &[String], subject: Option<Subject>) -> Self {
+        warm_connections(settings, settings.uses_language_model() || subject.is_some());
         // Our own windows are never a target: the capsule and settings are not where text goes.
         let target = focus::focused_target().filter(|target| !target.is_own_app());
-        let polishing = settings.uses_language_model();
-        let dictating = settings.after_recognition == AfterRecognition::Dictate;
+        // A rewrite is about the selection alone: no other text on screen goes along.
+        let polishing = settings.uses_language_model() && subject.is_none();
+        let dictating = polishing && settings.after_recognition == AfterRecognition::Dictate;
 
         let reads_window = settings.use_window_words || (polishing && settings.share_window_text);
         let window = target.clone().filter(|_| reads_window).map(WindowReading::start);
@@ -85,7 +90,8 @@ impl Capture {
         context.tone_hint = tone_hint;
         context.fills_in_names = dictating;
         log::info!(
-            "dictating into {}: field {}, {} words in it, cursor text {}, window {}",
+            "{} {}: field {}, {} words in it, cursor text {}, window {}",
+            if subject.is_some() { "rewriting in" } else { "dictating into" },
             // which apps are used when is history as well
             app_name.filter(|_| settings.save_history).unwrap_or("an app"),
             if target.as_ref().is_some_and(|t| t.editable) { "editable" } else { "not editable" },
@@ -97,14 +103,14 @@ impl Capture {
             )),
             if window.is_some() { "being read" } else { "not read" },
         );
-        Self { target, focused_terms, context, window: window.unwrap_or_default() }
+        Self { target, subject, focused_terms, context, window: window.unwrap_or_default() }
     }
 
     /// For a recording made earlier, when only the app's name was kept.
     pub fn of_app(app_name: Option<&str>, settings: &Settings, dictionary: &[String]) -> Self {
-        warm_connections(settings);
+        warm_connections(settings, settings.uses_language_model());
         let context = FocusContext::new(app_name, dictation::vocabulary_hints(dictionary, &[]));
-        Self { target: None, focused_terms: Vec::new(), context, window: WindowReading::default() }
+        Self { target: None, subject: None, focused_terms: Vec::new(), context, window: WindowReading::default() }
     }
 
     /// The front window as read while the user spoke. The read is time-bounded, so this
@@ -115,13 +121,13 @@ impl Capture {
 }
 
 /// Opens the HTTPS connections the dictation will use while the user is still speaking.
-fn warm_connections(settings: &Settings) {
+fn warm_connections(settings: &Settings, language_model: bool) {
     match settings.recognition {
         RecognitionProvider::Local | RecognitionProvider::Apple => {}
         RecognitionProvider::Openai => cloud::warm(OpenAiTranscriber::ENDPOINT),
         RecognitionProvider::Openrouter => cloud::warm(OpenRouterTranscriber::ENDPOINT),
     }
-    if settings.uses_language_model() {
+    if language_model {
         cloud::warm(&settings.llm_base_url);
     }
 }

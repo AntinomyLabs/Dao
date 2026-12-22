@@ -1,5 +1,5 @@
-//! The dictation hotkey, heard while any app is in front: a modifier tapped on its own, or a
-//! key combination the user recorded (see `hotkey.rs`).
+//! The hotkeys, heard while any app is in front: each a modifier tapped on its own, or a key
+//! combination the user recorded (see `hotkey.rs`).
 //!
 //! Key events come from `handy-keys` on every system (an event tap on macOS, a low-level
 //! keyboard hook on Windows, evdev on Linux); the rules for what counts as a tap are ours, in
@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use handy_keys::KeyboardListener;
+use handy_keys::{KeyEvent, KeyboardListener};
 
 use crate::PlatformError;
 use crate::permissions::PermissionKind;
@@ -31,9 +31,16 @@ pub use hotkey::{Hotkey, Unusable};
 /// What the listener heard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HotkeyEvent {
-    /// The hotkey was tapped on its own: start or stop dictation.
-    Tap,
+    /// This hotkey was tapped on its own, or this combination pressed.
+    Tap(Hotkey),
     /// Escape was pressed (in any app): cancel a dictation in progress, if there is one.
+    Escape,
+}
+
+/// What a key event completes for one hotkey.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    Tap,
     Escape,
 }
 
@@ -58,32 +65,23 @@ impl Drop for Listener {
 /// How often the listener thread checks whether it should stop.
 const POLL: Duration = Duration::from_millis(100);
 
-/// Starts listening for `hotkey` in every app. `on_tap` runs on the listener's own
-/// thread, so keep it short (hand the work to another thread).
+/// Starts listening for `hotkeys`, no two the same, and for Escape in every app. `on_event` runs
+/// on the listener's own thread, so keep it short (hand the work to another thread).
 ///
 /// macOS needs the Accessibility permission, Linux read access to `/dev/input`; without it
 /// this returns [`PlatformError::PermissionMissing`] and can be called again once granted.
-pub fn listen(hotkey: Hotkey, on_tap: impl Fn() + Send + Sync + 'static) -> Result<Listener, PlatformError> {
-    listen_events(hotkey, move |event| {
-        if event == HotkeyEvent::Tap {
-            on_tap();
-        }
-    })
-}
-
-/// Like [`listen`], and also reports Escape, so a dictation in progress can be cancelled
-/// from any app as in ElegantWhisper.
-pub fn listen_events(
-    hotkey: Hotkey,
+pub fn listen(
+    hotkeys: &[Hotkey],
     on_event: impl Fn(HotkeyEvent) + Send + Sync + 'static,
 ) -> Result<Listener, PlatformError> {
-    let keys = listener_for(hotkey)?;
+    let keys = listener_for(hotkeys)?;
+    let watched = hotkeys.iter().copied().map(Watched::new).collect();
     let stop = Arc::new(AtomicBool::new(false));
     let thread = std::thread::Builder::new()
         .name("dao-hotkey".into())
         .spawn({
             let stop = Arc::clone(&stop);
-            move || run(&keys, hotkey, &stop, on_event)
+            move || run(&keys, watched, &stop, on_event)
         })
         .map_err(|e| PlatformError::System(format!("cannot start the hotkey thread: {e}")))?;
     Ok(Listener { stop, thread: Some(thread) })
@@ -91,9 +89,10 @@ pub fn listen_events(
 
 /// A combination is kept from the app in front, so it does not also do something there. Where
 /// that is not possible (Linux without `/dev/uinput`), it is only listened to.
-fn listener_for(hotkey: Hotkey) -> Result<KeyboardListener, PlatformError> {
-    if let Hotkey::Combo(combo) = hotkey {
-        match KeyboardListener::new_with_blocking(Arc::new(Mutex::new(HashSet::from([combo])))) {
+fn listener_for(hotkeys: &[Hotkey]) -> Result<KeyboardListener, PlatformError> {
+    let combos: HashSet<_> = hotkeys.iter().filter_map(|hotkey| hotkey.as_combo()).collect();
+    if !combos.is_empty() {
+        match KeyboardListener::new_with_blocking(Arc::new(Mutex::new(combos))) {
             Ok(listener) => return Ok(listener),
             Err(error) => log::info!("the hotkey also reaches the app in front: {error}"),
         }
@@ -101,9 +100,42 @@ fn listener_for(hotkey: Hotkey) -> Result<KeyboardListener, PlatformError> {
     KeyboardListener::new().map_err(start_error)
 }
 
-fn run(keys: &KeyboardListener, hotkey: Hotkey, stop: &AtomicBool, on_event: impl Fn(HotkeyEvent)) {
-    let mut detector = TapDetector::default();
-    let mut combo_press = keys::ComboPress::default();
+/// One hotkey, and how far a press of it has come.
+struct Watched {
+    hotkey: Hotkey,
+    detector: TapDetector,
+    combo_press: keys::ComboPress,
+}
+
+impl Watched {
+    fn new(hotkey: Hotkey) -> Self {
+        Self { hotkey, detector: TapDetector::default(), combo_press: keys::ComboPress::default() }
+    }
+
+    fn hear(&mut self, event: &KeyEvent) -> Option<HotkeyEvent> {
+        let heard = match self.hotkey {
+            Hotkey::Combo(combo) => self.combo_press.handle(event, combo),
+            Hotkey::Tap(trigger) => {
+                let input = keys::classify(event, trigger)?;
+                #[cfg(target_os = "windows")]
+                if let KeyInput::Hotkey { down: true, .. } = input {
+                    windows::on_hotkey_down(trigger);
+                }
+                // The text of an earlier dictation may go in just as the user taps for the next.
+                if matches!(input, KeyInput::OtherKey | KeyInput::OtherModifier) && crate::insert::is_pressing_keys() {
+                    return None;
+                }
+                self.detector.handle(input, Instant::now())
+            }
+        }?;
+        Some(match heard {
+            Heard::Tap => HotkeyEvent::Tap(self.hotkey),
+            Heard::Escape => HotkeyEvent::Escape,
+        })
+    }
+}
+
+fn run(keys: &KeyboardListener, mut watched: Vec<Watched>, stop: &AtomicBool, on_event: impl Fn(HotkeyEvent)) {
     let mut debounce = Debounce::default();
     while !stop.load(Ordering::Relaxed) {
         let event = match keys.recv_timeout(POLL) {
@@ -114,25 +146,11 @@ fn run(keys: &KeyboardListener, hotkey: Hotkey, stop: &AtomicBool, on_event: imp
                 break;
             }
         };
-        let heard = match hotkey {
-            Hotkey::Combo(combo) => combo_press.handle(&event, combo),
-            Hotkey::Tap(trigger) => {
-                let Some(input) = keys::classify(&event, trigger) else {
-                    continue;
-                };
-                #[cfg(target_os = "windows")]
-                if let KeyInput::Hotkey { down: true, .. } = input {
-                    windows::on_hotkey_down(trigger);
-                }
-                // The text of an earlier dictation may go in just as the user taps for the next.
-                if matches!(input, KeyInput::OtherKey | KeyInput::OtherModifier) && crate::insert::is_pasting() {
-                    continue;
-                }
-                detector.handle(input, Instant::now())
-            }
-        };
+        // Every one of them hears every event: a key that completes one spoils another. Escape
+        // is the same to all, so the last answer stands for the rest.
+        let heard = watched.iter_mut().filter_map(|one| one.hear(&event)).last();
         match heard {
-            Some(HotkeyEvent::Tap) if !debounce.allow(Instant::now()) => {}
+            Some(HotkeyEvent::Tap(_)) if !debounce.allow(Instant::now()) => {}
             Some(event) => on_event(event),
             None => {}
         }

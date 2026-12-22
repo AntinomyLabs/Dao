@@ -1,6 +1,6 @@
 //! Apps are recognized by their id on macOS, Windows and Linux.
 
-use dictation::AppCategory::{self, AiAssistant, Chat, Code, Document, Email};
+use dictation::AppCategory::{self, AiAssistant, Chat, Code, Document, Email, Terminal};
 
 fn category(app_id: &str) -> Option<AppCategory> {
     AppCategory::from_app_id(app_id)
@@ -30,10 +30,10 @@ fn windows_executables_are_recognized_by_name() {
         ("zed.exe", Code),
         ("idea64.exe", Code),
         ("pycharm64.exe", Code),
-        ("WindowsTerminal.exe", Code),
-        ("powershell.exe", Code),
-        ("pwsh.exe", Code),
-        ("cmd.exe", Code),
+        ("WindowsTerminal.exe", Terminal),
+        ("powershell.exe", Terminal),
+        ("pwsh.exe", Terminal),
+        ("cmd.exe", Terminal),
         ("notepad++.exe", Code),
         ("WINWORD.EXE", Document),
         ("Notion.exe", Document),
@@ -64,14 +64,14 @@ fn linux_desktop_ids_and_window_classes_are_recognized() {
         ("dev.zed.Zed", Code),
         ("jetbrains-idea", Code),
         ("com.jetbrains.PyCharm-Community", Code),
-        ("gnome-terminal-server", Code),
-        ("org.gnome.Terminal.desktop", Code),
-        ("org.kde.konsole", Code),
-        ("konsole", Code),
-        ("kitty", Code),
-        ("Alacritty", Code),
-        ("org.wezfurlong.wezterm", Code),
-        ("com.mitchellh.ghostty", Code),
+        ("gnome-terminal-server", Terminal),
+        ("org.gnome.Terminal.desktop", Terminal),
+        ("org.kde.konsole", Terminal),
+        ("konsole", Terminal),
+        ("kitty", Terminal),
+        ("Alacritty", Terminal),
+        ("org.wezfurlong.wezterm", Terminal),
+        ("com.mitchellh.ghostty", Terminal),
         ("libreoffice-writer", Document),
         ("obsidian", Document),
         ("md.obsidian.Obsidian", Document),

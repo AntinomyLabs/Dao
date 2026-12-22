@@ -73,7 +73,7 @@ fn app_categories_and_tone_hint() {
     assert_eq!(AppCategory::from_app_id("com.tencent.xinWeChat"), Some(AppCategory::Chat));
     assert_eq!(AppCategory::from_app_id("com.apple.mail"), Some(AppCategory::Email));
     assert_eq!(AppCategory::from_app_id("com.jetbrains.intellij"), Some(AppCategory::Code));
-    assert_eq!(AppCategory::from_app_id("com.apple.Terminal"), Some(AppCategory::Code));
+    assert_eq!(AppCategory::from_app_id("com.apple.Terminal"), Some(AppCategory::Terminal));
     assert_eq!(AppCategory::from_app_id("com.anthropic.claudefordesktop"), Some(AppCategory::AiAssistant));
     assert_eq!(AppCategory::from_app_id("com.example.unknown"), None);
     assert_eq!(AppCategory::from_app_id(""), None);
@@ -116,4 +116,25 @@ fn very_short_dictation_skips_the_model() {
     assert!(check::should_skip_model("ok sure thanks"));
     assert!(!check::should_skip_model("ok sure thanks a lot"));
     assert!(check::should_skip_model("  \n"));
+}
+
+// Rewriting the selected text
+
+#[test]
+fn a_rewrite_sends_the_selection_whole_beside_the_instruction() {
+    let selected = "  <p>见 https://example.com/a?b=1</p>\n<p>第二段</p>\n";
+    let message = prompt::rewrite_message(selected, " 翻成英文 ");
+    assert!(message.contains(&format!("<selected_text>\n{}\n</selected_text>", selected.trim())));
+    assert!(message.contains("<instruction>翻成英文</instruction>"));
+}
+
+#[test]
+fn what_varies_comes_after_the_rewrite_prompt() {
+    // so that services can keep the long part, which is the same each time
+    let prompt = |app| prompt::rewrite_prompt(&FocusContext::new(Some(app), Vec::new()));
+    let (mail, notes) = (prompt("Mail"), prompt("Notes"));
+    assert!(
+        mail.starts_with(prompt::templates::REWRITE.trim()) && notes.starts_with(prompt::templates::REWRITE.trim())
+    );
+    assert!(mail.ends_with("Mail") && notes.ends_with("Notes"));
 }

@@ -59,6 +59,12 @@ pub(super) fn refocus(target: &FocusTarget) {
     }
 }
 
+/// Not asked for here: Ctrl+C with nothing selected stops the program in a terminal. What the
+/// field says has to do.
+pub(super) fn copy_selection() -> Option<String> {
+    None
+}
+
 /// Sends Ctrl+V to the window in front. Virtual key V means "the key that types v" in every
 /// layout, so this stays Paste on any keyboard.
 pub(super) fn press_paste(_target: &FocusTarget) -> Result<(), String> {

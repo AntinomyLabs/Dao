@@ -7,9 +7,12 @@
 //!    for the recognizer. [`terms::window_terms`] and [`WindowText`] once the window is read.
 //! 2. After recognition: [`vocabulary::replace_heard`] writes the words the user taught it, then
 //!    [`vocabulary::correct`] fixes spellings of known words.
-//! 4. After insertion: [`learning`] finds the words the user corrected by hand.
 //! 3. With a language model: [`check::should_skip_model`], [`prompt::system_prompt`], then
 //!    [`check::normalize_model_output`] and [`check::rejection_reason`] on what comes back.
+//! 4. After insertion: [`learning`] finds the words the user corrected by hand.
+//!
+//! A rewrite of the selected text goes the same way up to step 2; then [`prompt::rewrite_prompt`],
+//! [`prompt::rewrite_message`] and [`check::rewritten`].
 
 mod app_category;
 mod context;

@@ -8,6 +8,8 @@ use tauri::{
     AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewWindow, WebviewWindowBuilder,
 };
 
+use crate::state::AppState;
+
 const MAIN: &str = "main";
 const CAPSULE: &str = "capsule";
 /// Gap between the capsule's window and the bottom of the screen (above the Dock), in logical
@@ -45,6 +47,8 @@ fn bring_forward(main: &WebviewWindow) {
 fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == MAIN);
     let config = config.ok_or(tauri::Error::WindowNotFound)?;
+    // the last one may have been closed in the middle of the walkthrough
+    app.state::<AppState>().set_practice(None);
     WebviewWindowBuilder::from_config(app, config)?.build()
 }
 

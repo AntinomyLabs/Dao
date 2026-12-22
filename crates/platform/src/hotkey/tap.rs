@@ -9,7 +9,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::HotkeyEvent;
+use super::Heard;
 
 /// One key event, reduced to what the rules need.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ impl TapDetector {
     const LONGEST: Duration = Duration::from_millis(1_000);
 
     /// Feeds one event that came at `now`; returns what it completed, if anything.
-    pub fn handle(&mut self, input: KeyInput, now: Instant) -> Option<HotkeyEvent> {
+    pub fn handle(&mut self, input: KeyInput, now: Instant) -> Option<Heard> {
         match input {
             KeyInput::Hotkey { down: true, others_held } => {
                 // Held keys repeat on some systems; only the first press counts.
@@ -54,7 +54,7 @@ impl TapDetector {
                 let short = self.down.is_some_and(|since| now.saturating_duration_since(since) <= Self::LONGEST);
                 let tapped = short && !self.spoiled;
                 self.reset();
-                tapped.then_some(HotkeyEvent::Tap)
+                tapped.then_some(Heard::Tap)
             }
             KeyInput::OtherModifier | KeyInput::OtherKey => {
                 if self.down.is_some() {
@@ -64,7 +64,7 @@ impl TapDetector {
             }
             KeyInput::Escape => {
                 self.reset();
-                Some(HotkeyEvent::Escape)
+                Some(Heard::Escape)
             }
         }
     }
@@ -102,7 +102,7 @@ mod tests {
     const DOWN: KeyInput = KeyInput::Hotkey { down: true, others_held: false };
     const UP: KeyInput = KeyInput::Hotkey { down: false, others_held: false };
 
-    fn run(inputs: &[KeyInput]) -> Vec<HotkeyEvent> {
+    fn run(inputs: &[KeyInput]) -> Vec<Heard> {
         let mut detector = TapDetector::default();
         let now = Instant::now();
         inputs.iter().filter_map(|&input| detector.handle(input, now)).collect()
@@ -113,7 +113,7 @@ mod tests {
         let mut detector = TapDetector::default();
         let now = Instant::now();
         assert_eq!(detector.handle(DOWN, now), None);
-        assert_eq!(detector.handle(UP, now + Duration::from_millis(300)), Some(HotkeyEvent::Tap));
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(300)), Some(Heard::Tap));
     }
 
     #[test]
@@ -124,7 +124,7 @@ mod tests {
         assert_eq!(detector.handle(DOWN, now), None);
         assert_eq!(detector.handle(UP, now + Duration::from_millis(1_400)), None);
         assert_eq!(detector.handle(DOWN, now + Duration::from_millis(1_500)), None);
-        assert_eq!(detector.handle(UP, now + Duration::from_millis(1_600)), Some(HotkeyEvent::Tap));
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(1_600)), Some(Heard::Tap));
     }
 
     #[test]
@@ -156,8 +156,8 @@ mod tests {
 
     #[test]
     fn escape_cancels_and_resets() {
-        assert_eq!(run(&[DOWN, KeyInput::Escape, UP]), vec![HotkeyEvent::Escape]);
-        assert_eq!(run(&[KeyInput::Escape]), vec![HotkeyEvent::Escape]);
+        assert_eq!(run(&[DOWN, KeyInput::Escape, UP]), vec![Heard::Escape]);
+        assert_eq!(run(&[KeyInput::Escape]), vec![Heard::Escape]);
     }
 
     #[test]
@@ -167,17 +167,17 @@ mod tests {
 
     #[test]
     fn repeated_press_while_held_still_taps_once() {
-        assert_eq!(run(&[DOWN, DOWN, DOWN, UP]), vec![HotkeyEvent::Tap]);
+        assert_eq!(run(&[DOWN, DOWN, DOWN, UP]), vec![Heard::Tap]);
     }
 
     #[test]
     fn a_spoiled_press_does_not_spoil_the_next_one() {
-        assert_eq!(run(&[DOWN, KeyInput::OtherKey, UP, DOWN, UP]), vec![HotkeyEvent::Tap]);
+        assert_eq!(run(&[DOWN, KeyInput::OtherKey, UP, DOWN, UP]), vec![Heard::Tap]);
     }
 
     #[test]
     fn keys_typed_between_presses_do_not_matter() {
-        assert_eq!(run(&[KeyInput::OtherKey, KeyInput::OtherModifier, DOWN, UP]), vec![HotkeyEvent::Tap]);
+        assert_eq!(run(&[KeyInput::OtherKey, KeyInput::OtherModifier, DOWN, UP]), vec![Heard::Tap]);
     }
 
     #[test]

@@ -12,6 +12,7 @@ export const appInfo: AppInfo = { version: '0.1.0', platform, appleSpeech: platf
 export const settings: Settings = {
   language: 'zh-CN',
   hotkey: 'rightAlt',
+  rewriteHotkey: platform === 'macos' ? 'rightCmd' : 'rightCtrl',
   inputDevice: null,
   recognition: appInfo.appleSpeech ? 'apple' : 'local',
   localModel: 'sensevoice-small',
@@ -82,13 +83,14 @@ const minutes = (n: number) => Date.now() - n * 60_000;
 export const history: HistoryItem[] = [
   // `?failed`: one whose recognition failed, with its recording kept
   ...(location.search.includes('failed')
-    ? [{ id: 'h6', at: minutes(1), text: '', recognized: null, app: 'Slack', seconds: 12.4, failed: { cause: 'timeout', detail: 'timed out' } } as HistoryItem]
+    ? [{ id: 'h6', at: minutes(1), text: '', recognized: null, original: null, app: 'Slack', seconds: 12.4, failed: { cause: 'timeout', detail: 'timed out' } } as HistoryItem]
     : []),
   {
     id: 'h5',
     at: minutes(3),
     text: '明天下午三点开会，记得把 PostgreSQL 的迁移脚本带上。',
     recognized: '明天下午三点开会 嗯 记得把 post gres 的迁移脚本带上',
+    original: null,
     app: 'Slack',
     seconds: 6.2, failed: null,
   },
@@ -97,19 +99,21 @@ export const history: HistoryItem[] = [
     at: minutes(41),
     text: 'Thanks for the quick review. I pushed a fix for the race in the session thread.',
     recognized: 'thanks for the quick review i pushed a fix for the race in the session thread',
+    original: null,
     app: 'Mail',
     seconds: 5.1, failed: null,
   },
-  { id: 'h3', at: minutes(180), text: 'git rebase main', recognized: null, app: 'Terminal', seconds: 1.4, failed: null },
+  { id: 'h3', at: minutes(180), text: 'git rebase main', recognized: null, original: null, app: 'Terminal', seconds: 1.4, failed: null },
   {
     id: 'h2',
     at: minutes(60 * 26),
     text: '请王建国周五之前把设计稿发给我，我们下周一和 Antinomy Labs 对一下。',
     recognized: '请王建国周五之前把设计稿发给我 我们下周一和 antinomy labs 对一下',
+    original: null,
     app: '微信',
     seconds: 7.8, failed: null,
   },
-  { id: 'h1', at: minutes(60 * 50), text: 'Remind me to renew the domain.', recognized: null, app: null, seconds: 2.0, failed: null },
+  { id: 'h1', at: minutes(60 * 50), text: 'Remind me to renew the domain.', recognized: null, original: null, app: null, seconds: 2.0, failed: null },
 ];
 
 export const terms: Term[] = ['PostgreSQL', '王建国', 'Tauri', 'DeepSeek', 'Antinomy Labs', 'ElegantWhisper'].map((text, i) => ({

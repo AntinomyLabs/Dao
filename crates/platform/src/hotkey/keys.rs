@@ -3,7 +3,7 @@
 
 use handy_keys::{Key, KeyEvent, Modifiers};
 
-use super::HotkeyEvent;
+use super::Heard;
 use super::tap::KeyInput;
 
 /// What `event` means for a tap of the modifier `trigger`; `None` for events that cannot affect
@@ -35,10 +35,10 @@ pub(crate) struct ComboPress {
 
 impl ComboPress {
     /// What `event` completes for `combo`: a press of it, or Escape.
-    pub fn handle(&mut self, event: &KeyEvent, combo: handy_keys::Hotkey) -> Option<HotkeyEvent> {
+    pub fn handle(&mut self, event: &KeyEvent, combo: handy_keys::Hotkey) -> Option<Heard> {
         let key = event.key?;
         if key != combo.key? {
-            return (key == Key::Escape && event.is_key_down).then_some(HotkeyEvent::Escape);
+            return (key == Key::Escape && event.is_key_down).then_some(Heard::Escape);
         }
         if !event.is_key_down {
             self.down = false;
@@ -46,7 +46,7 @@ impl ComboPress {
         }
         let pressed = !self.down && combo.modifiers.matches(event.modifiers);
         self.down = true;
-        pressed.then_some(HotkeyEvent::Tap)
+        pressed.then_some(Heard::Tap)
     }
 }
 
@@ -104,13 +104,13 @@ mod tests {
         let combo: handy_keys::Hotkey = "Cmd+Shift+Space".parse().unwrap();
         let mut press = ComboPress::default();
         let held = Modifiers::CMD_LEFT | Modifiers::SHIFT_RIGHT;
-        assert_eq!(press.handle(&key(Key::Space, true, held), combo), Some(HotkeyEvent::Tap));
+        assert_eq!(press.handle(&key(Key::Space, true, held), combo), Some(Heard::Tap));
         assert_eq!(press.handle(&key(Key::Space, true, held), combo), None, "held: repeats are not presses");
         assert_eq!(press.handle(&key(Key::Space, false, held), combo), None);
         assert_eq!(press.handle(&key(Key::Space, true, Modifiers::CMD_LEFT), combo), None, "Shift missing");
         assert_eq!(press.handle(&key(Key::Space, false, Modifiers::CMD_LEFT), combo), None);
         assert_eq!(press.handle(&key(Key::Space, true, held | Modifiers::CTRL_LEFT), combo), None, "Control too");
-        assert_eq!(press.handle(&key(Key::Escape, true, Modifiers::empty()), combo), Some(HotkeyEvent::Escape));
+        assert_eq!(press.handle(&key(Key::Escape, true, Modifiers::empty()), combo), Some(Heard::Escape));
     }
 
     #[test]

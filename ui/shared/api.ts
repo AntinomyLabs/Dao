@@ -30,9 +30,8 @@ export type RecognitionProvider = 'local' | 'apple' | 'openai' | 'openrouter';
 export type AfterRecognition = 'asSpoken' | 'dictate';
 /** Ids from listLlmProviders(). 'local' is a model on this computer (Ollama, LM Studio). */
 export type LlmProvider = 'openrouter' | 'vercel' | 'openai' | 'deepseek' | 'inferenceNet' | 'local' | 'custom';
-/** A modifier key pressed and released on its own starts and stops dictation. */
 /**
- * What starts and stops dictation, as the Rust side writes it:
+ * A key that starts and stops a recording, as the Rust side writes it:
  * - a modifier tapped on its own: 'rightAlt' | 'leftAlt' | 'rightCmd' | 'leftCmd' | 'rightCtrl'
  *   | 'leftCtrl' | 'rightShift' | 'leftShift' | 'fn' (Alt is Option on a Mac, Cmd is the
  *   Windows key on Windows and Super on Linux);
@@ -44,7 +43,10 @@ export type Hotkey = string;
 
 export interface Settings {
   language: Language;
+  /** Starts and stops dictation. */
   hotkey: Hotkey;
+  /** Starts a rewrite of the selected text; null when that is off. Never the same as `hotkey`. */
+  rewriteHotkey: Hotkey | null;
   /** Microphone name, or null for the system default. */
   inputDevice: string | null;
   recognition: RecognitionProvider;
@@ -83,7 +85,7 @@ export interface Settings {
 }
 
 export const getSettings = () => invoke<Settings>('get_settings');
-/** Saves the fields given and returns the whole result. */
+/** Saves the fields given and returns the whole result. Rejects with 'taken' for one key given two uses. */
 export const updateSettings = (patch: Partial<Settings>) => invoke<Settings>('update_settings', { patch });
 
 // ---------- API keys (kept in the system keychain, never sent to the UI) ----------
@@ -129,6 +131,8 @@ export interface HistoryItem {
   text: string;
   /** What recognition produced, when the language model changed it; otherwise null. */
   recognized: string | null;
+  /** The selected text that `text` replaced; `recognized` is then what the user said to do. Else null. */
+  original: string | null;
   /** The app dictated into. */
   app: string | null;
   /** Length of the recording. */
@@ -308,12 +312,18 @@ export const finishDictation = () => invoke<void>('finish_dictation');
 export const cancelDictation = () => invoke<void>('cancel_dictation');
 /** The button of the capsule's message: Undo after a cancel, Retry after a failure. */
 export const takeBackDictation = () => invoke<void>('take_back_dictation');
+/**
+ * While `sample` is shown as if selected, the rewrite key works on it with this window in front;
+ * what becomes of it arrives as 'dictation-done' and is not kept in History. null when it is over.
+ */
+export const practiseRewrite = (sample: string | null) => invoke<void>('practise_rewrite', { sample });
 /** The tray menu follows the interface language. */
 export const setInterfaceLanguage = (language: UiLang) => invoke<void>('set_interface_language', { language });
 
 // ---------- events from the Rust side ----------
 
-export type Phase = 'idle' | 'recording' | 'transcribing' | 'polishing' | 'inserting';
+/** 'polishing' cleans up what was said; 'rewriting' changes the selected text as told. */
+export type Phase = 'idle' | 'recording' | 'transcribing' | 'polishing' | 'rewriting' | 'inserting';
 
 /**
  * What the user is doing comes first: 'recording' also while earlier dictations are still being
@@ -321,6 +331,8 @@ export type Phase = 'idle' | 'recording' | 'transcribing' | 'polishing' | 'inser
  */
 export interface DictationState {
   phase: Phase;
+  /** While recording: what is said tells how to change the selected text, and is not typed. */
+  rewrites: boolean;
   /** Shown in the capsule, over any phase, until an event comes without it; never while recording. */
   message: CapsuleMessage | null;
 }
@@ -370,9 +382,28 @@ export interface Why {
  *   something that does not look like a field, and copied as well. 'notTyped': neither.
  * - 'cancelled': by the user. 'microphone': it could not be opened. 'silent': it gave no sound.
  * - 'interrupted': it went away in the middle, so words may be missing.
+ * Of a rewrite:
+ * - 'nothingSelected', 'selectionTooLong': it did not start. 'rewrite': the language model failed,
+ *   and the text is as it was. 'unchanged': it gave the same text back.
+ * - 'notReplaced': the selection was gone or cannot be edited, so the new text is on the clipboard.
  */
 export interface CapsuleMessage extends Why {
-  step: 'recognition' | 'cleanup' | 'noSpeech' | 'copied' | 'maybeTyped' | 'notTyped' | 'cancelled' | 'microphone' | 'silent' | 'interrupted';
+  step:
+    | 'recognition'
+    | 'cleanup'
+    | 'noSpeech'
+    | 'copied'
+    | 'maybeTyped'
+    | 'notTyped'
+    | 'cancelled'
+    | 'microphone'
+    | 'silent'
+    | 'interrupted'
+    | 'nothingSelected'
+    | 'selectionTooLong'
+    | 'rewrite'
+    | 'unchanged'
+    | 'notReplaced';
   button: 'undo' | 'retry' | null;
   /** The recording (or the text, for 'notTyped') is in History. */
   saved: boolean;

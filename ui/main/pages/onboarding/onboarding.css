@@ -52,6 +52,18 @@
 }
 .ob-result.waiting { color: var(--text-3); font-size: 14px; }
 
+/* the lesson on changing text: the sample, what to do, and how it went */
+.ob-rewrite { display: grid; gap: 16px; }
+.ob-rewrite .ob-result { animation: enter 320ms var(--ease); }
+.ob-rewrite mark { padding: 2px 0; background: rgba(120, 170, 255, 0.32); color: inherit; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.ob-steps { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ob-steps li { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 4px 12px; border-radius: 12px; color: var(--text-3); font-size: 14px; transition: background-color 240ms, color 240ms; }
+.ob-steps li .num { flex: none; width: 10px; text-align: center; }
+.ob-steps li[data-now] { background: var(--tint-2); color: var(--text); }
+.ob-say { min-height: 42px; padding: 0 12px; color: var(--ok); font-size: 13px; line-height: 1.6; }
+.ob-say[data-warn] { color: var(--warn); }
+.ob-setup { display: grid; justify-items: start; gap: 14px; padding: 16px; border: 1px solid var(--hair); border-radius: var(--r-card); background: rgba(255, 255, 255, 0.035); color: var(--text-2); }
+
 .ob-foot { display: flex; align-items: center; gap: 8px; padding: 14px 16px 16px 22px; border-top: 1px solid var(--hair); }
 .ob-dots { display: flex; gap: 6px; }
 .ob-dots i { width: 6px; height: 6px; border-radius: 999px; background: var(--tint-2); transition: width 320ms var(--ease), background-color 320ms; }

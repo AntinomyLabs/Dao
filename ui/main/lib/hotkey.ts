@@ -1,4 +1,4 @@
-// How the dictation key is written on each system: symbols in Apple's order on macOS ("Right ⌘",
+// How a hotkey is written on each system: symbols in Apple's order on macOS ("Right ⌘",
 // "⇧⌘Space"), names joined by + elsewhere ("Right Alt", "Shift+Win+Space"). A hotkey is a
 // modifier tapped on its own ('rightCmd', 'fn') or a combination as the Rust side writes it
 // ('Shift+Cmd+Space', 'F5'); see Hotkey in api.ts.
@@ -10,6 +10,8 @@ type Platform = AppInfo['platform'];
 type Modifier = 'Ctrl' | 'Opt' | 'Shift' | 'Cmd' | 'Fn';
 
 export const DEFAULT_HOTKEY: Hotkey = 'rightAlt';
+/** As `Hotkey::REWRITE` on the Rust side. */
+export const defaultRewriteHotkey = (platform: Platform): Hotkey => (platform === 'macos' ? 'rightCmd' : 'rightCtrl');
 
 const SYMBOLS: Record<Modifier, string> = { Ctrl: '⌃', Opt: '⌥', Shift: '⇧', Cmd: '⌘', Fn: 'fn' };
 const MAC_NAMES: Record<Exclude<Modifier, 'Fn'>, string> = { Ctrl: 'Control', Opt: 'Option', Shift: 'Shift', Cmd: 'Command' };

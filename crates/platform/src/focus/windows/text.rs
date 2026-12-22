@@ -7,7 +7,7 @@ use uiautomation::patterns::{UITextPattern, UITextRange};
 use uiautomation::types::{TextPatternRangeEndpoint as End, TextUnit};
 use windows::Win32::UI::Accessibility::IUIAutomationTextRange;
 
-use super::super::{FocusedText, Reach, SELECTED_LIMIT, VISIBLE_LIMIT};
+use super::super::{FocusedText, Reach, SELECTED_LIMIT, Selected, VISIBLE_LIMIT};
 
 pub(super) fn snapshot(element: &UIElement) -> FocusedText {
     if element.is_password().unwrap_or(false) {
@@ -22,6 +22,23 @@ pub(super) fn snapshot(element: &UIElement) -> FocusedText {
         .and_then(|ranges| ranges.into_iter().next())
         .and_then(|range| read(&range, SELECTED_LIMIT));
     FocusedText { is_secure: false, selected, visible: visible_text(&pattern, VISIBLE_LIMIT) }
+}
+
+pub(super) fn selected(element: &UIElement, limit: usize) -> Selected {
+    if element.is_password().unwrap_or(false) {
+        return Selected::Secure;
+    }
+    let range = element
+        .get_pattern::<UITextPattern>()
+        .and_then(|pattern| pattern.get_selection())
+        .ok()
+        .and_then(|ranges| ranges.into_iter().next());
+    let most = limit * 2;
+    match range.and_then(|range| range.get_text(most as i32 + 1).ok()) {
+        Some(text) if text.encode_utf16().count() > most => Selected::TooLong,
+        Some(text) => Selected::of(text),
+        None => Selected::Unknown,
+    }
 }
 
 pub(super) fn around_cursor(element: &UIElement, reach: Reach) -> Option<(String, String)> {

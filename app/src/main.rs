@@ -65,6 +65,7 @@ fn main() {
             commands::finish_dictation,
             commands::cancel_dictation,
             commands::take_back_dictation,
+            commands::practise_rewrite,
             commands::set_interface_language,
         ])
         .setup(|app| {

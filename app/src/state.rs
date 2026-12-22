@@ -32,6 +32,8 @@ pub struct AppState {
     suggestions: Mutex<Suggestions>,
     slow_apps: Mutex<SlowApps>,
     hotkey: Mutex<Option<platform::hotkey::Listener>>,
+    /// The sample text of the walkthrough, while it shows how to change text by saying how.
+    practice: Mutex<Option<String>>,
 }
 
 impl AppState {
@@ -43,6 +45,7 @@ impl AppState {
             suggestions: Mutex::new(Suggestions::load(&dirs.config)),
             slow_apps: Mutex::new(SlowApps::load(&dirs.cache)),
             hotkey: Mutex::new(None),
+            practice: Mutex::new(None),
             recognizers: Recognizers::default(),
             downloads: Downloads::default(),
             catalogs: Catalogs::load(&dirs.cache),
@@ -95,6 +98,14 @@ impl AppState {
 
     pub fn slow_apps(&self) -> MutexGuard<'_, SlowApps> {
         lock(&self.slow_apps)
+    }
+
+    pub fn practice(&self) -> Option<String> {
+        lock(&self.practice).clone()
+    }
+
+    pub fn set_practice(&self, sample: Option<String>) {
+        *lock(&self.practice) = sample;
     }
 
     pub fn has_hotkey_listener(&self) -> bool {

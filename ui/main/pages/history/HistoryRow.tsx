@@ -16,12 +16,14 @@ interface Props {
 
 /**
  * One dictation. When the language model changed the text, what was heard can be shown and
- * copied. One whose recognition failed says why, and can be tried again.
+ * copied; for a rewrite, what was said to do and the text as it was. One whose recognition failed
+ * says why, and can be tried again.
  */
 export const HistoryRow = memo(function HistoryRow({ item, onDelete }: Props) {
   const t = useT();
   const lang = useLang();
   const [showHeard, setShowHeard] = useState(false);
+  const { original } = item;
   const heard = item.recognized !== null && item.recognized !== item.text ? item.recognized : null;
 
   return (
@@ -36,16 +38,22 @@ export const HistoryRow = memo(function HistoryRow({ item, onDelete }: Props) {
           <span className="num">{seconds(item.seconds)}</span>
           {heard && (
             <button type="button" className="h-toggle" aria-expanded={showHeard} onClick={() => setShowHeard(!showHeard)}>
-              {t.history.cleaned}
+              {original === null ? t.history.cleaned : t.history.rewritten}
               <ChevronDown />
             </button>
           )}
         </p>
         {heard && showHeard && (
           <div className="h-heard">
-            <p className="h-heard-label">{t.history.heard}</p>
+            <p className="h-heard-label">{original === null ? t.history.heard : t.history.told}</p>
             <p className="selectable">{heard}</p>
-            <CopyButton text={heard} label={t.history.copyHeard} />
+            {original !== null && (
+              <>
+                <p className="h-heard-label">{t.history.original}</p>
+                <p className="selectable">{original}</p>
+              </>
+            )}
+            <CopyButton text={original ?? heard} label={original === null ? t.history.copyHeard : t.history.copyOriginal} />
           </div>
         )}
       </div>

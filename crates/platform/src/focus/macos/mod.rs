@@ -9,7 +9,7 @@ mod window;
 
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 
-use super::{FocusTarget, FocusedText, Reach, WindowRead};
+use super::{FocusTarget, FocusedText, Reach, Selected, WindowRead};
 use ax::{Element, attr};
 
 use editable::is_editable_element;
@@ -36,6 +36,10 @@ pub(super) fn focused_target() -> Option<FocusTarget> {
 
 pub(super) fn snapshot(target: &FocusTarget) -> FocusedText {
     target.handle.element.as_ref().map(text::snapshot).unwrap_or_default()
+}
+
+pub(super) fn selected(target: &FocusTarget, limit: usize) -> Selected {
+    target.handle.element.as_ref().map_or(Selected::Unknown, |element| text::selected(element, limit))
 }
 
 pub(super) fn text_around_cursor(target: &FocusTarget, reach: Reach) -> Option<(String, String)> {

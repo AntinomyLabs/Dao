@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use cloud::llm::{ChatClient, ChatRequest};
+use cloud::llm::ChatRequest;
 use dictation::FocusContext;
 use dictation::check;
 
+use super::language_model;
 use super::message::{Message, Step};
 use crate::settings::Settings;
 
@@ -22,16 +23,10 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
     if check::should_skip_model(text) {
         return unchanged(None);
     }
-    if settings.llm_is_online() && !settings.cloud_notice_accepted {
-        return skipped("read the note on online services in Settings first");
-    }
-    let api_key = match settings.llm_key() {
-        Ok(key) => key,
-        Err(refused) => return skipped(&refused),
+    let client = match language_model::client(settings) {
+        Ok(client) => client,
+        Err(reason) => return skipped(&reason),
     };
-    if api_key.is_empty() && settings.llm_service().needs_key {
-        return skipped("no API key");
-    }
 
     let timeout = Duration::from_secs_f64(settings.llm_timeout_seconds.max(1.0));
     let system_prompt = dictation::prompt::system_prompt(&settings.dictate_prompt, Some(context));
@@ -42,9 +37,7 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
         max_output_tokens: check::max_output_tokens(text),
         timeout,
     };
-    let sent = ChatClient::new(settings.llm_service(), &settings.llm_base_url, &api_key)
-        .and_then(|client| client.send(&request));
-    match sent {
+    match client.send(&request) {
         Ok(completion) => {
             let output = check::normalize_model_output(&completion.text, text);
             let protected = check::protected_terms(text, &context.terms);

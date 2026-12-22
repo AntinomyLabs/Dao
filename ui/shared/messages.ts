@@ -13,6 +13,9 @@ const en = {
   finish: 'Finish',
   transcribing: 'Transcribing',
   polishing: 'Cleaning up',
+  rewriting: 'Rewriting',
+  /** Beside the meter, while what is said is about the selected text. */
+  rewrite: 'Rewrite',
   inserting: 'Inserting',
   noSound: 'No sound yet',
   button: { undo: 'Undo', retry: 'Retry' },
@@ -27,6 +30,11 @@ const en = {
     microphone: 'Couldn’t start listening',
     silent: 'The microphone gave no sound',
     interrupted: 'The microphone dropped out',
+    nothingSelected: 'No text selected',
+    selectionTooLong: 'Too much text selected',
+    rewrite: 'Not rewritten, your text is as it was',
+    unchanged: 'Nothing changed',
+    notReplaced: 'Couldn’t put the new text in place',
   } satisfies Record<Step, string>,
   /** Instead of the above when it is kept in History. */
   saved: { recognition: 'Not recognized, recording kept', notTyped: 'Couldn’t type it; it’s in History' },
@@ -51,8 +59,15 @@ const en = {
     microphoneNotAllowed: 'Not allowed',
     quit: 'Dao quit first',
   } satisfies Record<Cause, string>,
-  checkMicrophone: 'Is it muted?',
-  checkText: 'Some words may be missing',
+  /** What to do about it, when nothing more is known. */
+  hint: {
+    silent: 'Is it muted?',
+    interrupted: 'Some words may be missing',
+    nothingSelected: 'Select what to change, then try again',
+    selectionTooLong: 'Up to 6,000 characters at a time',
+    unchanged: 'Try saying it another way',
+    notReplaced: 'It’s copied, ready to paste',
+  } as Partial<Record<Step, string>>,
   /** The tabs of Settings, as they are named there. */
   place: {
     recognition: 'Settings › Recognition',
@@ -67,6 +82,8 @@ const zh: typeof en = {
   finish: '完成',
   transcribing: '识别中',
   polishing: '整理中',
+  rewriting: '改写中',
+  rewrite: '改写',
   inserting: '输入中',
   noSound: '还没有声音',
   button: { undo: '撤销', retry: '重试' },
@@ -81,6 +98,11 @@ const zh: typeof en = {
     microphone: '没能开始录音',
     silent: '麦克风没有声音',
     interrupted: '麦克风中途断开过',
+    nothingSelected: '没有选中文字',
+    selectionTooLong: '选中的文字太长',
+    rewrite: '没改成，原文没动',
+    unchanged: '原文没有变化',
+    notReplaced: '没能放回原处',
   },
   saved: { recognition: '识别没成功，录音已保留', notTyped: '文字没能输入，在历史里' },
   cause: {
@@ -104,8 +126,14 @@ const zh: typeof en = {
     microphoneNotAllowed: '还没允许使用麦克风',
     quit: '道先退出了',
   },
-  checkMicrophone: '是不是静音了',
-  checkText: '可能漏了几个字，请看一眼',
+  hint: {
+    silent: '是不是静音了',
+    interrupted: '可能漏了几个字，请看一眼',
+    nothingSelected: '先选中要改的那段，再按一次',
+    selectionTooLong: '一次最多改 6,000 字',
+    unchanged: '换个说法再试试',
+    notReplaced: '改好的文字已复制，直接粘贴就行',
+  },
   place: { recognition: '设置 › 识别', cleanup: '设置 › 整理', microphone: '设置 › 通用', permission: '设置 › 权限' },
 };
 
@@ -120,8 +148,9 @@ const PASSING = new Set<Why['cause']>(['timeout', 'network', 'badAnswer', 'notUs
 function place({ step, cause }: CapsuleMessage, t: MessageStrings): string {
   if (cause === 'microphoneNotAllowed') return t.place.permission;
   if (step === 'microphone' || step === 'silent') return t.place.microphone;
-  if ((step === 'recognition' || step === 'cleanup') && !PASSING.has(cause)) return t.place[step];
-  return '';
+  if (PASSING.has(cause)) return '';
+  if (step === 'recognition') return t.place.recognition;
+  return step === 'cleanup' || step === 'rewrite' ? t.place.cleanup : '';
 }
 
 /** The reason in words, e.g. "No connection"; the service's own words when there are none here. */
@@ -135,7 +164,6 @@ export const reason = ({ cause, detail }: Why, t: MessageStrings): string =>
 export function messageLines(message: CapsuleMessage, t: MessageStrings): [string, string] {
   const { step, saved } = message;
   const what = saved && (step === 'recognition' || step === 'notTyped') ? t.saved[step] : t.step[step];
-  const plain = message.cause === 'none';
-  const why = plain && step === 'silent' ? t.checkMicrophone : plain && step === 'interrupted' ? t.checkText : reason(message, t);
+  const why = message.cause === 'none' ? (t.hint[step] ?? '') : reason(message, t);
   return [what, [place(message, t), why].filter(Boolean).join(' · ')];
 }
