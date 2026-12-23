@@ -5,11 +5,15 @@
 
 .field { position: fixed; z-index: 0; inset: 0; pointer-events: none; }
 .titlebar { position: fixed; z-index: 100; top: 0; left: 0; right: 0; height: var(--top); }
+/* what scrolls up there fades into the ground, and the wall behind it with it. A mask on the page
+   would do too, but the cards in it could then not blur what is behind them. */
+.titlebar::after { content: ""; position: absolute; inset: 0 0 -18px; background: linear-gradient(var(--bg) 25%, transparent); pointer-events: none; }
+:root:not([data-platform="macos"]) .titlebar::after { content: none; }
 
 .app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--side) minmax(0, 1fr); height: 100%; }
 
 /* the column stays 760px wide and centred when the window grows */
-.page { min-height: 0; margin-top: var(--top); padding: 10px max(var(--gap), calc((100% - 760px) / 2)) 56px; overflow-y: auto; }
+.page { min-height: 0; padding: calc(var(--top) + 10px) max(var(--gap), calc((100% - 760px) / 2)) 56px; overflow-y: auto; scroll-padding-top: var(--top); }
 
 /* Pages rise into place, one part after another. A part fades itself: a card's blur would see
    nothing behind a parent that is still fading, so wrappers (.flow) pass the motion to their
