@@ -33,6 +33,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use platform::quiet::{self, Quiet};
 use speech::Recorder;
 use tauri::{AppHandle, Manager};
 
@@ -78,6 +79,8 @@ struct Recording {
     started: Instant,
     recorder: Recorder,
     capture: Capture,
+    /// Other sound is off until the recording is over.
+    _quiet: Option<Quiet>,
 }
 
 impl Dictations {
@@ -215,6 +218,7 @@ fn start(app: &AppHandle, shared: &Arc<Shared>, purpose: Purpose) -> Option<Reco
         };
     let started = Instant::now();
     shared.update(|line| line.start_recording(subject.is_some()));
+    let quiet = settings.mute_while_speaking.then(quiet::begin);
     // a correction being watched for would now see this dictation's text too
     crate::learning::stop();
     let state = app.state::<AppState>();
@@ -222,7 +226,7 @@ fn start(app: &AppHandle, shared: &Arc<Shared>, purpose: Purpose) -> Option<Reco
     if settings.save_history {
         state.slow_apps().keep(platform::focus::slow_apps());
     }
-    Some(Recording { started, recorder, capture })
+    Some(Recording { started, recorder, capture, _quiet: quiet })
 }
 
 fn finish(app: &AppHandle, shared: &Arc<Shared>, recording: Recording) {

@@ -52,6 +52,8 @@ offers to remember the fix.
 could not be recognized, say because you were offline, is kept in History until you try again or
 delete it.
 
+**Quiet while you speak.** Music and videos are muted during a recording and come back right after.
+
 **Your keys.** Any modifier key on its own, or a key combination, for each of the two.
 
 **Live model lists.** The models each service offers are read from the service, so new ones

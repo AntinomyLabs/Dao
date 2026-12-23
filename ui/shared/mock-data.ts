@@ -14,6 +14,7 @@ export const settings: Settings = {
   hotkey: 'rightAlt',
   rewriteHotkey: platform === 'macos' ? 'rightCmd' : 'rightCtrl',
   inputDevice: null,
+  muteWhileSpeaking: true,
   recognition: appInfo.appleSpeech ? 'apple' : 'local',
   localModel: 'sensevoice-small',
   openRouterModel: 'openai/gpt-transcribe',

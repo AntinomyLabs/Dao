@@ -47,6 +47,8 @@ pub struct Settings {
     /// Starts a rewrite of the selected text; `None` when that is off. Never the same as `hotkey`.
     pub rewrite_hotkey: Option<Hotkey>,
     pub input_device: Option<String>,
+    /// Music and videos go quiet during a recording.
+    pub mute_while_speaking: bool,
     pub recognition: RecognitionProvider,
     pub local_model: String,
     pub open_router_model: String,
@@ -80,6 +82,7 @@ impl Default for Settings {
             hotkey: Hotkey::default(),
             rewrite_hotkey: Some(Hotkey::REWRITE),
             input_device: None,
+            mute_while_speaking: true,
             recognition: RecognitionProvider::default(),
             local_model: speech::local::DEFAULT_MODEL.to_owned(),
             open_router_model: cloud::transcription::OPENROUTER_FALLBACK.to_owned(),

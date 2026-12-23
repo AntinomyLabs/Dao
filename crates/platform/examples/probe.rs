@@ -1,15 +1,26 @@
 //! Tries each part of the crate on this computer and prints what it found: permissions, the
 //! focused app and field, the front window, the spelling dictionary, and (with `--hotkey`)
-//! taps of the two default hotkeys for ten seconds. Text from other apps is never printed, only counts.
+//! taps of the two default hotkeys for ten seconds. Text from other apps is never printed, only
+//! counts. With `--mute` it only mutes the computer for half a second.
 //!
-//! `cargo run -p platform --example probe -- [--hotkey]`, then switch to another app within
+//! `cargo run -p platform --example probe -- [--hotkey | --mute]`, then switch to another app within
 //! three seconds.
 
 use std::time::{Duration, Instant};
 
-use platform::{focus, hotkey, permissions, spelling};
+use platform::{focus, hotkey, permissions, quiet, spelling};
 
 fn main() {
+    if std::env::args().any(|argument| argument == "--mute") {
+        let started = Instant::now();
+        let quiet = quiet::begin();
+        println!("muted in {:?}", started.elapsed());
+        std::thread::sleep(Duration::from_millis(500));
+        let started = Instant::now();
+        drop(quiet);
+        println!("the sound is back in {:?}", started.elapsed());
+        return;
+    }
     for kind in permissions::PermissionKind::ALL {
         println!("permission {kind:?}: {:?}", permissions::check(kind));
     }

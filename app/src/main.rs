@@ -110,7 +110,10 @@ fn main() {
         #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => windows::show_main(app),
         // What was spoken and not typed yet waits in History for the next launch.
-        RunEvent::Exit => app.state::<AppState>().keep_unfinished(),
+        RunEvent::Exit => {
+            app.state::<AppState>().keep_unfinished();
+            platform::quiet::end();
+        }
         _ => {}
     });
 }

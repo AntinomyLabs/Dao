@@ -38,6 +38,7 @@ export function General() {
         <DictationKeyRow />
         <RewriteKeyRow />
         <MicrophoneRow />
+        <SettingToggle name="muteWhileSpeaking" title={t.general.mute} note={t.general.muteNote} />
       </Section>
 
       <Section title={t.general.behaviour}>

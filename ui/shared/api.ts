@@ -49,6 +49,8 @@ export interface Settings {
   rewriteHotkey: Hotkey | null;
   /** Microphone name, or null for the system default. */
   inputDevice: string | null;
+  /** Music and videos go quiet during a recording. */
+  muteWhileSpeaking: boolean;
   recognition: RecognitionProvider;
   /** Id from listModels(), used when recognition is 'local'. */
   localModel: string;

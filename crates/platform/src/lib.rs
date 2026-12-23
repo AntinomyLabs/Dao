@@ -1,5 +1,5 @@
 //! Operating-system integration: the hotkey, reading other apps, inserting text, permissions,
-//! opening at login and the system spelling dictionary.
+//! muting other sound, opening at login and the system spelling dictionary.
 //!
 //! Each module keeps its shared types and documented entry points in `mod.rs` and has one
 //! submodule per system (`macos`, `windows`, `linux`) behind `#[cfg(target_os = …)]`. The rest
@@ -17,6 +17,7 @@ pub mod hotkey;
 pub mod insert;
 pub mod login;
 pub mod permissions;
+pub mod quiet;
 pub mod spelling;
 
 #[cfg(target_os = "windows")]
