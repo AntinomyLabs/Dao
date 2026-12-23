@@ -9,6 +9,15 @@ export const dictation = createStore<DictationState>({ phase: 'idle', rewrites: 
 /** Shown on Home whether or not history is saved. */
 export const lastDictation = createStore<HistoryItem | null>(null);
 
+/**
+ * What last became of the walkthrough's sample. Apart from the above, since it may come after the
+ * walkthrough was closed, and Home and History show only what was said for real.
+ */
+export const lastPractice = createStore<HistoryItem | null>(null);
+
+/** A rewrite in another app has that app's name with it. */
+export const isPractice = (item: HistoryItem) => item.original !== null && item.app === null;
+
 export async function loadDictation() {
   let heard = false;
   await on('dictation-state', (state) => {
@@ -17,7 +26,7 @@ export async function loadDictation() {
   });
   const state = await getDictationState();
   if (!heard) dictation.set(state); // else the event is newer than the answer
-  on('dictation-done', (item) => item.failed || lastDictation.set(item));
+  on('dictation-done', (item) => item.failed || (isPractice(item) ? lastPractice : lastDictation).set(item));
   await readLastDictation();
 }
 

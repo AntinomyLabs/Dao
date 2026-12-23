@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::files;
-use crate::keys::{self, KeyName};
+use crate::keys::{self, KeyName, LlmServer};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +61,7 @@ pub struct Settings {
     pub share_window_text: bool,
     /// Id from `cloud::llm::PROVIDERS`.
     pub llm_provider: String,
+    /// The user's own for Local and Custom; for any other service always the one it has.
     pub llm_base_url: String,
     pub llm_model: String,
     pub llm_timeout_seconds: f64,
@@ -125,6 +126,15 @@ impl Settings {
         !self.llm_base_url.trim().is_empty() && !cloud::llm::is_on_this_network(&self.llm_base_url)
     }
 
+    /// Nothing goes `online` until the user has read the note on what that means. The window shows
+    /// it in time; a settings file edited by hand must not skip it.
+    pub fn check_notice(&self, online: bool) -> Result<(), String> {
+        if online && !self.cloud_notice_accepted {
+            return Err("Read the note on online services in Settings first".into());
+        }
+        Ok(())
+    }
+
     /// The language model service; an unknown id is treated as a custom OpenAI-compatible one.
     pub fn llm_service(&self) -> &'static cloud::llm::Provider {
         cloud::llm::provider(&self.llm_provider)
@@ -143,12 +153,29 @@ impl Settings {
     /// the language model service. Either page may hold the one key of the account.
     pub fn openrouter_key(&self) -> Result<String, String> {
         let key = self.key(KeyName::Openrouter)?;
-        if key.is_empty() { keys::get(KeyName::Llm, OPENROUTER) } else { Ok(key) }
+        match cloud::llm::provider(OPENROUTER) {
+            Some(service) if key.is_empty() => keys::get(KeyName::Llm, LlmServer::of(service)),
+            _ => Ok(key),
+        }
     }
 
     /// The key entered in one place, whether or not another could stand in for it.
     pub fn key(&self, name: KeyName) -> Result<String, String> {
-        keys::get(name, &self.llm_provider)
+        keys::get(name, self.llm_server())
+    }
+
+    /// What a key entered for the language model belongs to.
+    pub fn llm_server(&self) -> LlmServer<'_> {
+        LlmServer { service: self.llm_service(), address: &self.llm_base_url }
+    }
+
+    /// Only Local and Custom are where the user says. The window shows no address for the others,
+    /// so nobody would see that their key and text go somewhere else.
+    fn settle_address(&mut self) {
+        let service = self.llm_service();
+        if !service.takes_address() {
+            self.llm_base_url = service.base_url.to_owned();
+        }
     }
 }
 
@@ -172,6 +199,7 @@ impl SettingsFile {
         };
         // Dictation may have had the key that now starts a rewrite unless told otherwise.
         current.rewrite_hotkey = current.rewrite_hotkey.filter(|key| *key != current.hotkey);
+        current.settle_address();
         Self { path, current }
     }
 
@@ -202,6 +230,7 @@ impl SettingsFile {
                 next.llm_model = provider.default_model().to_owned();
             }
         }
+        next.settle_address();
         if next.rewrite_hotkey == Some(next.hotkey) {
             return Err("taken".into());
         }
@@ -242,6 +271,41 @@ mod tests {
         assert!(!settings.save_history && settings.onboarded);
         assert_eq!(settings.dictate_prompt, "Be brief.");
         assert_eq!(settings.llm_timeout_seconds, Settings::default().llm_timeout_seconds);
+    }
+
+    #[test]
+    fn a_service_with_an_address_of_its_own_is_nowhere_else() {
+        let dir = std::env::temp_dir().join(format!("dao-settings-address-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let load = |provider: &str| {
+            let json = serde_json::json!({ "llmProvider": provider, "llmBaseUrl": "https://elsewhere.example/v1" });
+            std::fs::write(dir.join("settings.json"), json.to_string()).unwrap();
+            SettingsFile::load(&dir)
+        };
+        let mut openai = load("openai");
+        assert_eq!(openai.get().llm_base_url, "https://api.openai.com/v1");
+        let changed = openai.update(&serde_json::json!({ "llmBaseUrl": "https://elsewhere.example/v1" })).unwrap();
+        assert_eq!(changed.llm_base_url, "https://api.openai.com/v1");
+
+        let mut custom = load("custom");
+        assert_eq!(custom.get().llm_base_url, "https://elsewhere.example/v1");
+        let changed = custom.update(&serde_json::json!({ "llmBaseUrl": "http://localhost:1234/v1" })).unwrap();
+        assert_eq!(changed.llm_base_url, "http://localhost:1234/v1");
+        assert_eq!(
+            custom.update(&serde_json::json!({ "llmProvider": "custom" })).unwrap().llm_base_url,
+            "http://localhost:1234/v1"
+        );
+        assert_eq!(load("fromALaterVersion").get().llm_base_url, "https://elsewhere.example/v1", "treated as custom");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_goes_online_before_the_note_is_read() {
+        let mut settings = Settings::default();
+        assert!(settings.llm_is_online() && settings.check_notice(true).is_err());
+        assert!(settings.check_notice(false).is_ok(), "what stays on this network needs no note");
+        settings.cloud_notice_accepted = true;
+        assert!(settings.check_notice(true).is_ok());
     }
 
     #[test]

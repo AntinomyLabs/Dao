@@ -17,28 +17,8 @@ const NEW_DEVICE_SETTLE: Duration = Duration::from_millis(300);
 /// Between pressing and releasing, so every app sees a real key press.
 const HOLD: Duration = Duration::from_millis(10);
 
-/// Terminals paste with Ctrl+Shift+V; Ctrl+V sends a control character to the shell.
-const TERMINALS: [&str; 16] = [
-    "org.gnome.terminal",
-    "gnome-terminal",
-    "org.gnome.console",
-    "kgx",
-    "org.kde.konsole",
-    "konsole",
-    "kitty",
-    "alacritty",
-    "org.wezfurlong.wezterm",
-    "wezterm",
-    "foot",
-    "com.mitchellh.ghostty",
-    "ghostty",
-    "xfce4-terminal",
-    "tilix",
-    "terminator",
-];
-
-/// Ctrl+V, or Ctrl+Shift+V in terminals.
-pub(super) fn press_paste(app_id: &str) -> Result<(), String> {
+/// Presses `keys` together, the last of them last.
+pub(super) fn press(keys: &[KeyCode]) -> Result<(), String> {
     static KEYBOARD: Mutex<Option<VirtualDevice>> = Mutex::new(None);
     let mut keyboard = KEYBOARD.lock().unwrap_or_else(PoisonError::into_inner);
     if keyboard.is_none() {
@@ -48,11 +28,6 @@ pub(super) fn press_paste(app_id: &str) -> Result<(), String> {
     let Some(device) = keyboard.as_mut() else {
         return Err("no virtual keyboard".into());
     };
-    let mut keys = vec![KeyCode::KEY_LEFTCTRL];
-    if is_terminal(app_id) {
-        keys.push(KeyCode::KEY_LEFTSHIFT);
-    }
-    keys.push(KeyCode::KEY_V);
 
     let event = |key: &KeyCode, value: i32| InputEvent::new(EventType::KEY.0, key.0, value);
     let press: Vec<InputEvent> = keys.iter().map(|key| event(key, 1)).collect();
@@ -64,24 +39,6 @@ pub(super) fn press_paste(app_id: &str) -> Result<(), String> {
 
 fn virtual_keyboard() -> std::io::Result<VirtualDevice> {
     let keys: AttributeSet<KeyCode> =
-        [KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT, KeyCode::KEY_V].into_iter().collect();
+        [KeyCode::KEY_LEFTCTRL, KeyCode::KEY_LEFTSHIFT, KeyCode::KEY_V, KeyCode::KEY_INSERT].into_iter().collect();
     VirtualDevice::builder()?.name("Dao paste keyboard").with_keys(&keys)?.build()
-}
-
-fn is_terminal(app_id: &str) -> bool {
-    let id = app_id.to_lowercase();
-    TERMINALS.contains(&id.as_str())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn terminals_are_told_apart_by_app_id() {
-        assert!(is_terminal("org.gnome.Terminal"));
-        assert!(is_terminal("kitty"));
-        assert!(!is_terminal("org.gnome.TextEditor"));
-        assert!(!is_terminal(""));
-    }
 }

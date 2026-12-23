@@ -92,3 +92,14 @@ fn recognition_hint_limit_keeps_the_dictionary_first() {
     let hints = recognition_hints(&strings(&["UserOnly", "Second"]), &strings(&["Focused"]), &[], 2);
     assert_eq!(hints, ["UserOnly", "Second"]);
 }
+
+#[test]
+fn a_password_or_a_code_on_screen_is_no_hint() {
+    let screen = strings(&[
+        "Password Hunter2Fake99, or G-482913, 7k2p-9xqd and ABCD-EFGH-IJKL-MNOP",
+        "GPT-5.5 Qwen3.8 iPhone17 PostgreSQL16 H100 M5 RTX4090 B2B UTF-8 sha256 i18n k8s Llama-3.3-70B v2.13.0 ES2024",
+    ]);
+    let names: Vec<&str> = screen[1].split(' ').collect();
+    assert_eq!(focused_terms(&screen), names);
+    assert_eq!(window_terms(&screen, WINDOW_TERM_LIMIT), [names, vec!["Password"]].concat());
+}

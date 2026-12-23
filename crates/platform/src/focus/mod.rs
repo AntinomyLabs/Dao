@@ -37,8 +37,9 @@ pub struct Reach {
     pub after: usize,
 }
 
-/// What a language model may be sent of the text around the cursor.
-pub const CURSOR_CONTEXT: Reach = Reach { before: 400, after: 120 };
+/// What is read around the cursor for a language model. It is sent at most 400 and 120 characters
+/// of that; with the rest, a secret at the edge is seen whole and taken out (`dictation::CursorText`).
+pub const CURSOR_CONTEXT: Reach = Reach { before: 1_400, after: 1_120 };
 
 /// The app and field that had keyboard focus when it was read. Cheap to clone, and can be
 /// sent to and shared between threads.
@@ -71,6 +72,11 @@ impl FocusTarget {
     /// The target belongs to this process (one of 道's own windows).
     pub fn is_own_app(&self) -> bool {
         self.pid == std::process::id()
+    }
+
+    /// Both are the same field of the same app, as far as the app tells its fields apart.
+    pub(crate) fn is_same_field(&self, other: &FocusTarget) -> bool {
+        self.pid == other.pid && sys::is_same_element(&self.handle, &other.handle)
     }
 
     /// The app said which of its elements has focus, whatever that is.

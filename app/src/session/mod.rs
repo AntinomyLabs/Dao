@@ -11,6 +11,7 @@
 //! - `line`: the rules for several dictations at once, and for what the capsule says.
 //! - `shared`: `line` between threads, and showing it.
 //! - `pipeline`: the steps after recording stops (recognize, fix spellings, polish, insert).
+//! - `place`: which field the text goes into.
 //! - `polish`: the optional language model step and its checks.
 //! - `rewrite`: the selection, the language model step that changes it, and putting it back.
 //! - `language_model`: the model both ask.
@@ -20,6 +21,7 @@ mod language_model;
 mod line;
 mod message;
 mod pipeline;
+mod place;
 mod polish;
 mod rewrite;
 mod shared;
@@ -28,6 +30,7 @@ mod take;
 pub use message::{Cause, Message, Why};
 pub use take::Take;
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -122,14 +125,20 @@ impl Dictations {
     }
 
     /// Recognizes a failed dictation from History again. Returns once that is done or cancelled.
+    /// One that is being recognized again already is only waited for.
     pub fn retry(&self, take: Take) {
         let take = Arc::new(take);
-        let job = self.shared.update(|line| {
+        let (job, is_new) = self.shared.update(|line| {
             // the capsule may still be saying that this one failed
             line.stop_offering(|other| other.id == take.id);
-            line.join(Arc::clone(&take))
+            match line.find(|other| other.id == take.id) {
+                Some(job) => (job, false),
+                None => (line.join(Arc::clone(&take)), true),
+            }
         });
-        work_on(&self.app, &self.shared, job, take);
+        if is_new {
+            work_on(&self.app, &self.shared, job, take, true);
+        }
         self.shared.wait_done(job);
     }
 
@@ -139,54 +148,79 @@ impl Dictations {
     }
 
     /// The app quits: what was spoken and not typed yet, the recording under way included. Not
-    /// what was said about a selection: without that it means nothing.
+    /// what was said about a selection: without that it means nothing. A text being typed at this
+    /// moment goes to History here: the app may be gone before its own thread gets to that.
     pub fn unfinished(&self) -> Vec<Arc<Take>> {
-        let mut takes = self.shared.unfinished();
         let (sender, receiver) = mpsc::channel();
         let _ = self.actions.send(Action::HandOver(sender));
         // the control thread may be busy with the microphone, or waiting for the main thread,
         // which is the one asking here
-        takes.extend(receiver.recv_timeout(Duration::from_millis(800)).ok().map(Arc::new));
+        let recording = receiver.recv_timeout(Duration::from_millis(800)).ok().map(Arc::new);
+        // Read after that: a recording that was just being stopped is in line by now.
+        let (mut takes, texts) = self.shared.unfinished();
+        for text in texts {
+            self.app.state::<AppState>().history().add(text);
+        }
+        takes.extend(recording);
         takes.retain(|take| !take.is_rewrite());
         takes
     }
 }
 
+/// Runs `work`; `None` if it panicked, which is an error in 道 or in a library. The log says only
+/// that it happened: a panic's own words may quote what was said.
+fn unless_it_panics<R>(what: &str, work: impl FnOnce() -> R) -> Option<R> {
+    let done = panic::catch_unwind(AssertUnwindSafe(work)).ok();
+    if done.is_none() {
+        log::error!("{what} ended in a panic");
+    }
+    done
+}
+
 fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
     let mut recording: Option<Recording> = None;
     for action in actions {
-        match action {
-            Action::Tap(purpose, _) if recording.is_none() => recording = start(app, shared, purpose),
-            // Tapped again while the microphone was still opening, which some take a while for:
-            // the user is waiting for it to start, not done.
-            Action::Tap(_, at) if recording.as_ref().is_some_and(|recording| at < recording.started) => {}
-            Action::Tap(..) | Action::Finish => {
-                if let Some(recording) = recording.take() {
-                    finish(app, shared, recording);
-                }
+        // One action that goes wrong must not leave the keys dead for all that follow.
+        if unless_it_panics("starting or stopping", || act(app, shared, &mut recording, action)).is_none() {
+            // dropped, it lets go of the microphone and gives other sound back
+            recording = None;
+            shared.update(|line| line.lose_recording());
+        }
+    }
+}
+
+fn act(app: &AppHandle, shared: &Arc<Shared>, recording: &mut Option<Recording>, action: Action) {
+    match action {
+        Action::Tap(purpose, _) if recording.is_none() => *recording = start(app, shared, purpose),
+        // Tapped again while the microphone was still opening, which some take a while for:
+        // the user is waiting for it to start, not done.
+        Action::Tap(_, at) if recording.as_ref().is_some_and(|recording| at < recording.started) => {}
+        Action::Tap(..) | Action::Finish => {
+            if let Some(recording) = recording.take() {
+                finish(app, shared, recording);
             }
-            Action::Cancel => match recording.take() {
-                Some(recording) => discard(shared, recording),
-                None => shared.update(|line| {
-                    let takes = line.cancel();
-                    if !takes.is_empty() {
-                        line.say(Message::cancelled(), takes);
-                    }
-                }),
-            },
-            Action::HandOver(to) => {
-                if let Some(Recording { recorder, capture, .. }) = recording.take() {
-                    let _ = to.send(Take::new(recorder.finish(), capture));
+        }
+        Action::Cancel => match recording.take() {
+            Some(recording) => discard(shared, recording),
+            None => shared.update(|line| {
+                let takes = line.cancel();
+                if !takes.is_empty() {
+                    line.say(Message::cancelled(), takes);
                 }
+            }),
+        },
+        Action::HandOver(to) => {
+            if let Some(Recording { recorder, capture, .. }) = recording.take() {
+                let _ = to.send(Take::new(recorder.finish(), capture));
             }
-            Action::TakeBack => {
-                let jobs = shared.update(|line| {
-                    let takes = line.take_back();
-                    takes.into_iter().map(|take| (line.join(Arc::clone(&take)), take)).collect::<Vec<_>>()
-                });
-                for (job, take) in jobs {
-                    work_on(app, shared, job, take);
-                }
+        }
+        Action::TakeBack => {
+            let jobs = shared.update(|line| {
+                let takes = line.take_back();
+                takes.into_iter().map(|take| (line.join(Arc::clone(&take)), take)).collect::<Vec<_>>()
+            });
+            for (job, take) in jobs {
+                work_on(app, shared, job, take, true);
             }
         }
     }
@@ -194,6 +228,12 @@ fn control(app: &AppHandle, shared: &Arc<Shared>, actions: &Receiver<Action>) {
 
 fn start(app: &AppHandle, shared: &Arc<Shared>, purpose: Purpose) -> Option<Recording> {
     let settings = app.state::<AppState>().settings();
+    // Typed, one that is still in line would take the place of the text selected now.
+    if purpose == Purpose::Rewrite && shared.find(Take::will_be_typed).is_some() {
+        log::info!("rewrite not started: a dictation is still to be typed");
+        shared.update(|line| line.say(Message::plain(Step::StillTyping), Vec::new()));
+        return None;
+    }
     let subject = match purpose {
         Purpose::Dictate => None,
         Purpose::Rewrite => match rewrite::subject(&settings, app.state::<AppState>().practice()) {
@@ -246,7 +286,7 @@ fn finish(app: &AppHandle, shared: &Arc<Shared>, recording: Recording) {
         line.stop_recording();
         line.join(Arc::clone(&take))
     });
-    work_on(app, shared, job, take);
+    work_on(app, shared, job, take, false);
 }
 
 /// Cancels a recording. One long enough to miss stays at hand while the capsule offers Undo.
@@ -256,16 +296,48 @@ fn discard(shared: &Arc<Shared>, recording: Recording) {
         return shared.update(|line| line.stop_recording());
     }
     let take = Take::new(recording.recorder.finish(), recording.capture);
+    take.at_end(); // noted now, for an Undo later
     shared.update(|line| {
         line.stop_recording();
         line.say(Message::cancelled(), vec![Arc::new(take)]);
     });
 }
 
-fn work_on(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: Arc<Take>) {
-    let (app, shared) = (app.clone(), Arc::clone(shared));
-    thread::Builder::new()
-        .name("dictation".into())
-        .spawn(move || pipeline::run(&app, &shared, job, &take))
-        .expect("could not start the dictation thread");
+/// Turns `take` into text on a thread of its own. `insists`: the user asked for it again.
+fn work_on(app: &AppHandle, shared: &Arc<Shared>, job: u64, take: Arc<Take>, insists: bool) {
+    let work = {
+        let (app, shared, take) = (app.clone(), Arc::clone(shared), Arc::clone(&take));
+        move || pipeline::run(&app, &shared, job, &take, insists)
+    };
+    if let Err(error) = thread::Builder::new().name("dictation".into()).spawn(work) {
+        log::error!("no thread for a dictation: {error}");
+        pipeline::fail(app, shared, job, &take);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::Settings;
+
+    #[test]
+    fn work_that_panics_ends_there_and_nothing_else_does() {
+        assert_eq!(unless_it_panics("a sum", || 1 + 1), Some(2));
+        // without the message a panic prints
+        assert_eq!(unless_it_panics("a sum", || panic::resume_unwind(Box::new("private words"))), None::<i32>);
+    }
+
+    #[test]
+    fn only_a_dictation_goes_over_what_is_selected() {
+        let item = serde_json::from_value(serde_json::json!({
+            "id": "a", "at": 1, "text": "", "seconds": 1.0, "failed": { "cause": "network", "detail": "" },
+        }));
+        let audio = speech::Audio::new(vec![0.5; 16_000]);
+        let mut take = Take::from_history(&item.unwrap(), audio, &Settings::default(), &[]);
+        assert!(!take.will_be_typed(), "one retried from History is only shown there");
+        take.is_typed = true;
+        assert!(take.will_be_typed());
+        take.capture.subject = Some(rewrite::Subject::Practice("text".into()));
+        assert!(!take.will_be_typed(), "a rewrite checks what is selected first");
+    }
 }

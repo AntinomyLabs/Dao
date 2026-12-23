@@ -6,8 +6,8 @@ import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
 import type { UiLang } from './lang';
 
 // In a plain browser (`npx vite`) there is no Rust side: calls go to an in-memory mock so the UI
-// can be previewed. The mock is a separate chunk, loaded only there.
-export const inBrowserPreview = !('__TAURI_INTERNALS__' in window);
+// can be previewed. Only the dev server has it: a build leaves it out.
+export const inBrowserPreview = import.meta.env.DEV && !('__TAURI_INTERNALS__' in window);
 const mock = inBrowserPreview ? import('./mock') : null;
 
 function invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -115,12 +115,12 @@ export const checkRecognitionKey = (provider: Exclude<RecognitionProvider, 'loca
 // ---------- permissions ----------
 
 export type PermissionKind = 'microphone' | 'accessibility' | 'inputMonitoring';
-/** 'notNeeded' on systems that do not ask for it (Windows, most of Linux). */
+/** 'notNeeded' on systems that do not ask for it. */
 export type PermissionState = 'granted' | 'denied' | 'notDetermined' | 'notNeeded';
 export type Permissions = Record<PermissionKind, PermissionState>;
 
 export const getPermissions = () => invoke<Permissions>('get_permissions');
-/** Shows the system prompt where there is one, otherwise opens the system settings page. */
+/** Shows the system prompt where there is one, otherwise opens the system settings page. Linux has neither: see AppInfo.permissionCommand. */
 export const requestPermission = (kind: PermissionKind) => invoke<void>('request_permission', { kind });
 
 // ---------- history ----------
@@ -191,6 +191,8 @@ export interface LocalModel {
   languages: string;
   sizeMb: number;
   installed: boolean;
+  /** On its way: how far it is comes with the next 'model-download' event. */
+  downloading: boolean;
   /** One line on when to pick it. */
   note: string;
 }
@@ -210,6 +212,8 @@ export interface AppInfo {
   platform: 'macos' | 'windows' | 'linux';
   /** The system's own recognizer is there (macOS 26 and later): offer 'apple'. */
   appleSpeech: boolean;
+  /** What to run in a terminal where the system has nothing to ask for permissions with (Linux). */
+  permissionCommand: string | null;
   /** Files that could not be read at launch and were set aside, e.g. "history.json.damaged". */
   damaged: string[];
 }
@@ -344,6 +348,7 @@ export interface DictationState {
  * - 'openrouterKey': an OpenRouter key saved for another service.
  * - 'mayTrain': only providers that may train on it serve the model.
  * - 'notice': the note on online services was not read.
+ * - 'address': nothing the app can talk to at the address typed in Settings.
  * - 'badAnswer': something answered, but not the service (a Wi-Fi sign-in page).
  * - 'notUsed': the language model's answer was not a cleaned-up version of what was said.
  * - 'tooLong': the recording is larger than the service takes.
@@ -361,6 +366,7 @@ export interface Why {
     | 'mayTrain'
     | 'noModel'
     | 'notice'
+    | 'address'
     | 'timeout'
     | 'network'
     | 'badAnswer'
@@ -385,8 +391,10 @@ export interface Why {
  * - 'cancelled': by the user. 'microphone': it could not be opened. 'silent': it gave no sound.
  * - 'interrupted': it went away in the middle, so words may be missing.
  * Of a rewrite:
- * - 'nothingSelected', 'selectionTooLong': it did not start. 'rewrite': the language model failed,
- *   and the text is as it was. 'unchanged': it gave the same text back.
+ * - 'nothingSelected', 'selectionTooLong': it did not start. 'stillTyping': nor did this one, since
+ *   a dictation is still to be typed, which could go over the selection.
+ * - 'rewrite': the language model failed, and the text is as it was. 'unchanged': it gave the same
+ *   text back.
  * - 'notReplaced': the selection was gone or cannot be edited, so the new text is on the clipboard.
  */
 export interface CapsuleMessage extends Why {
@@ -403,6 +411,7 @@ export interface CapsuleMessage extends Why {
     | 'interrupted'
     | 'nothingSelected'
     | 'selectionTooLong'
+    | 'stillTyping'
     | 'rewrite'
     | 'unchanged'
     | 'notReplaced';

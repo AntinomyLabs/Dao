@@ -1,6 +1,5 @@
 //! OpenAI's chat completions format, which most services accept as it is.
 
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Codec;
@@ -42,48 +41,44 @@ impl Codec for OpenAi {
     }
 
     fn completion(&self, body: &[u8]) -> Option<Completion> {
-        #[derive(Deserialize)]
-        struct Response {
-            model: Option<String>,
-            choices: Vec<Choice>,
-            usage: Option<Tokens>,
-        }
-        #[derive(Deserialize)]
-        struct Tokens {
-            prompt_tokens: Option<u32>,
-            completion_tokens: Option<u32>,
-            prompt_tokens_details: Option<Details>,
-            cost: Option<f64>,
-        }
-        #[derive(Deserialize)]
-        struct Details {
-            cached_tokens: Option<u32>,
-        }
-        #[derive(Deserialize)]
-        struct Choice {
-            message: Message,
-            finish_reason: Option<String>,
-        }
-        #[derive(Deserialize)]
-        struct Message {
-            /// Null when a reasoning model spent the whole budget thinking.
-            content: Option<String>,
-        }
-
-        let response: Response = serde_json::from_slice(body).ok()?;
-        let choice = response.choices.into_iter().next()?;
+        // Only the text has to be as expected: a service that counts its tokens another way has
+        // answered all the same.
+        let response: Value = serde_json::from_slice(body).ok()?;
+        let choice = response["choices"].get(0)?;
+        let word = |value: &Value| value.as_str().map(str::to_owned);
         Some(Completion {
-            text: choice.message.content.unwrap_or_default(),
-            finish_reason: choice.finish_reason,
-            model: response.model,
-            usage: response.usage.map(|tokens| Usage {
-                input: tokens.prompt_tokens.unwrap_or(0),
-                cached: tokens.prompt_tokens_details.and_then(|details| details.cached_tokens).unwrap_or(0),
-                output: tokens.completion_tokens.unwrap_or(0),
-                cost: tokens.cost,
-            }),
+            text: text(choice["message"].as_object()?.get("content"))?,
+            finish_reason: word(&choice["finish_reason"]),
+            model: word(&response["model"]),
+            usage: usage(&response["usage"]),
         })
     }
+}
+
+/// The text in a message's `content`, or None if that is nothing we know.
+fn text(content: Option<&Value>) -> Option<String> {
+    match content {
+        // a reasoning model spent the whole budget thinking
+        None | Some(Value::Null) => Some(String::new()),
+        Some(Value::String(text)) => Some(text.clone()),
+        // in parts, of which some may be what the model thought
+        Some(Value::Array(parts)) => {
+            Some(parts.iter().filter(|part| part["type"] == "text").filter_map(|part| part["text"].as_str()).collect())
+        }
+        Some(_) => None,
+    }
+}
+
+/// What can be read of it. The price is a number at OpenRouter and Vercel; others may write it as
+/// text, or as an object of their own.
+fn usage(usage: &Value) -> Option<Usage> {
+    let count = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    usage.is_object().then(|| Usage {
+        input: count(&usage["prompt_tokens"]),
+        cached: count(&usage["prompt_tokens_details"]["cached_tokens"]),
+        output: count(&usage["completion_tokens"]),
+        cost: usage["cost"].as_f64().or_else(|| usage["cost"].as_str()?.trim().parse().ok()),
+    })
 }
 
 #[cfg(test)]
@@ -135,6 +130,30 @@ mod tests {
         let usage = OpenAi.completion(body.as_bytes()).unwrap().usage.unwrap();
         assert_eq!(usage, Usage { input: 2700, cached: 896, output: 8, cost: Some(2.78e-05) });
         assert_eq!(usage.to_string(), "2700 tokens in (896 cached), 8 out, $0.000028");
+    }
+
+    #[test]
+    fn an_answer_in_parts_is_put_together_without_the_thinking() {
+        let body = r#"{"choices":[{"message":{"content":[
+            {"type":"thinking","thinking":[{"type":"text","text":"The user means Python."}]},
+            {"type":"reasoning","text":"So it is Python."},
+            {"type":"text","text":"我用 "},{"type":"text","text":"Python。"}]},"finish_reason":"stop"}]}"#;
+        assert_eq!(OpenAi.completion(body.as_bytes()).unwrap().text, "我用 Python。");
+        assert_eq!(OpenAi.completion(br#"{"choices":[{"message":{"content":42}}]}"#), None);
+    }
+
+    #[test]
+    fn a_usage_written_another_way_does_not_cost_the_answer() {
+        let cost = |usage: &str| {
+            let body = format!(r#"{{"choices":[{{"message":{{"content":"好"}}}}],"usage":{usage}}}"#);
+            let completion = OpenAi.completion(body.as_bytes()).unwrap();
+            assert_eq!(completion.text, "好");
+            completion.usage.map(|usage| (usage.input, usage.cost))
+        };
+        assert_eq!(cost(r#"{"prompt_tokens":11,"cost":"0.25"}"#), Some((11, Some(0.25))));
+        assert_eq!(cost(r#"{"prompt_tokens":11,"cost":{"total":0.25}}"#), Some((11, None)));
+        assert_eq!(cost(r#"{"prompt_tokens":-1,"prompt_tokens_details":[]}"#), Some((0, None)));
+        assert_eq!(cost(r#""unknown""#), None);
     }
 
     #[test]

@@ -1,16 +1,18 @@
-// Runs the wall: sizes the canvas, follows the page, the dictation and the pointer, and draws only
-// while something moves. With the window in the background, or nothing to blend, it stops and the
-// last frame stays on screen.
+// Runs the wall: sizes the canvas, follows the page, the dictation and the pointer, and draws as
+// often as pace.ts says. With the window in the background, or the user away from it, it stops:
+// no frame and no timer is left waiting, and the last picture stays on screen until an event goes
+// on from there.
 
 import { dictation } from '../state/dictation';
 import { navigation } from '../state/navigation';
+import { pace } from './pace';
 import { approach, target, type Marks, type Shot } from './scene';
 import { FRAGMENT, VERTEX } from './shader';
 
 /** Device pixels the wall may draw per frame; the pixel ratio drops below 2 past this. */
 const PIXEL_BUDGET = 2.4e6;
-/** Resting motion (the ring turning) runs at about 30 frames a second; changes at 60. */
-const AMBIENT_FRAME_MS = 32;
+/** A frame is asked for this long before it is due: the display shows it a little after that. */
+const AHEAD_MS = 6;
 /** How long the pointer keeps lighting the wall after it stops, ms. */
 const POINTER_LINGER = 1200;
 
@@ -24,25 +26,18 @@ export function startField(box: HTMLElement): () => void {
     return () => {};
   }
   const gl: WebGL2RenderingContext = ctx;
-  const program = link(gl);
-  const at = (name: string) => gl.getUniformLocation(program, name);
-  const u = {
-    res: at('uRes'), dpr: at('uDpr'), pitch: at('uPitch'), t: at('uT'), ring: at('uRing'), turn: at('uTurn'),
-    fx: at('uFx'), look: at('uLook'), box: at('uBox'), mouse: at('uMouse'),
-  };
-  gl.useProgram(program);
-  gl.bindVertexArray(gl.createVertexArray());
-  gl.uniform1i(at('uGlyph'), 0);
-  uploadGlyph(gl);
+  let u = prepare(gl);
 
   const reduce = matchMedia('(prefers-reduced-motion: reduce)');
   const marks = markFinder();
   const pointer = { x: -9999, y: -9999, at: -Infinity, strength: 0 };
   let shot: Shot | null = null;
   let raf = 0;
-  let last = 0;
-  let lastDrawn = 0;
-  let clock = 0; // seconds of motion; stands still with reduced motion
+  let timer = 0; // until the next frame is asked for, at rest
+  let last = 0; // when the last frame was drawn; 0 after a stop, however long that was
+  let userAt = performance.now(); // the last sign of the user in this window
+  let moving = false; // in the last frame
+  let clock = 0; // seconds of motion drawn; stands still with reduced motion
   let spin = 2.1; // where the brush stroke starts, radians
   let finalWave = -1; // seconds since a dictation ended, while its wave runs
   let phase = dictation.get().phase;
@@ -64,6 +59,8 @@ export function startField(box: HTMLElement): () => void {
     raf = 0;
     const dt = last ? Math.min((now - last) / 1000, 0.1) : 1 / 60;
     last = now;
+    // what has just begun to move began now, not with the last frame, long ago at rest
+    const step = moving ? dt : Math.min(dt, 1 / 60);
     const still = reduce.matches;
     const next = dictation.get().phase;
     if (phase !== 'idle' && next === 'idle' && !still) finalWave = 0;
@@ -72,26 +69,29 @@ export function startField(box: HTMLElement): () => void {
     const vw = box.clientWidth || innerWidth;
     const to = target(navigation.get().page, phase, { vw, vh: box.clientHeight || innerHeight, ...marks() }, shot);
     if (!shot || still) shot = { ...to };
-    const settled = approach(shot, to, dt);
-    pointer.strength += ((now - pointer.at < POINTER_LINGER ? 1 : 0) - pointer.strength) * (1 - Math.exp(-dt * 4));
-    if (finalWave >= 0) finalWave = finalWave > 1.3 ? -1 : finalWave + dt;
+    const settled = approach(shot, to, step);
+    pointer.strength += ((now - pointer.at < POINTER_LINGER ? 1 : 0) - pointer.strength) * (1 - Math.exp(-step * 4));
+    if (finalWave >= 0) finalWave = finalWave > 1.3 ? -1 : finalWave + step;
+    moving = !settled || finalWave >= 0 || pointer.strength > 0.01;
+
+    if (!still) {
+      clock += dt;
+      spin -= dt * 0.15 * shot.speed;
+    }
+    draw(shot);
 
     // A dictation goes into another app: once the wall has taken its look, it rests with the rest
     // of a window that is not in front.
-    const busy = !settled || finalWave >= 0 || pointer.strength > 0.01;
-    const ambient = !still && document.visibilityState === 'visible' && document.hasFocus();
-    if (busy || now - lastDrawn >= AMBIENT_FRAME_MS) {
-      if (!still) {
-        // the time since the last drawn frame, so skipped frames do not slow the motion
-        const step = lastDrawn ? Math.min((now - lastDrawn) / 1000, 0.1) : dt;
-        clock += step;
-        spin -= step * 0.15 * shot.speed;
-      }
-      draw(shot);
-      lastDrawn = now;
-    }
-    if ((busy && !still) || ambient) raf = requestAnimationFrame(frame);
-    else last = lastDrawn = 0;
+    const wait = pace({
+      moving,
+      dictating: phase !== 'idle',
+      inFront: document.visibilityState === 'visible' && document.hasFocus(),
+      quiet: now - userAt,
+      still,
+    });
+    if (wait === null) last = 0;
+    else if (wait === 0) raf = requestAnimationFrame(frame);
+    else timer = window.setTimeout(wake, wait - AHEAD_MS);
   }
 
   function draw(s: Shot) {
@@ -110,40 +110,72 @@ export function startField(box: HTMLElement): () => void {
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  /** Draws with the display's next frame, and goes on from there. */
   function wake() {
-    if (!raf) raf = requestAnimationFrame(frame);
+    clearTimeout(timer);
+    timer = 0;
+    if (!raf && !gl.isContextLost()) raf = requestAnimationFrame(frame);
   }
+  function stop() {
+    cancelAnimationFrame(raf);
+    clearTimeout(timer);
+    raf = timer = last = 0;
+  }
+  const onUser = () => {
+    userAt = performance.now();
+    wake();
+  };
+  // a key or a click moves nothing: it only starts the wall again when it had stopped
+  const onPress = () => {
+    userAt = performance.now();
+    if (!raf && !timer && !reduce.matches) wake();
+  };
   const onPointer = (e: PointerEvent) => {
     pointer.x = e.clientX;
     pointer.y = e.clientY;
     pointer.at = performance.now();
-    wake();
+    onUser();
   };
   const onLeave = () => {
     pointer.at = -Infinity;
     wake();
   };
 
+  // The system took the graphics away, e.g. on sleep or a switch of graphics chips.
+  const onLost = (e: Event) => {
+    e.preventDefault(); // else they are not given back
+    stop();
+  };
+  const onRestored = () => {
+    u = prepare(gl);
+    resize();
+  };
+
   const observer = new ResizeObserver(resize);
   observer.observe(box);
-  const unsubscribe = [dictation.subscribe(wake), navigation.subscribe(wake)];
+  const unsubscribe = [dictation.subscribe(onUser), navigation.subscribe(onUser)];
   const listeners: [EventTarget, string, EventListener][] = [
     [window, 'pointermove', onPointer as EventListener],
     [document, 'pointerleave', onLeave],
-    [window, 'focus', wake],
+    [window, 'pointerdown', onPress],
+    [window, 'keydown', onPress],
+    [window, 'focus', onUser],
     [window, 'blur', wake],
     [document, 'visibilitychange', wake],
-    [document, 'scroll', wake], // a page scrolls inside the window: its marks move
+    [document, 'scroll', onUser], // a page scrolls inside the window: its marks move
     [reduce, 'change', wake],
   ];
   for (const [where, type, fn] of listeners) where.addEventListener(type, fn, { passive: true, capture: true });
+  canvas.addEventListener('webglcontextlost', onLost);
+  canvas.addEventListener('webglcontextrestored', onRestored);
   resize();
 
   return () => {
-    cancelAnimationFrame(raf);
+    stop();
     observer.disconnect();
-    unsubscribe.forEach((stop) => stop());
+    unsubscribe.forEach((end) => end());
     for (const [where, type, fn] of listeners) where.removeEventListener(type, fn, { capture: true });
+    canvas.removeEventListener('webglcontextlost', onLost);
     gl.getExtension('WEBGL_lose_context')?.loseContext();
     canvas.remove();
   };
@@ -157,6 +189,20 @@ function markFinder(): () => Pick<Marks, 'ring' | 'glyph'> {
     if (!ring?.isConnected) ring = document.querySelector('[data-field="ring"]');
     if (!glyph?.isConnected) glyph = document.querySelector('[data-field="glyph"]');
     return { ring: ring?.getBoundingClientRect() ?? null, glyph: glyph?.getBoundingClientRect() ?? null };
+  };
+}
+
+/** The program, its glyph, and where its values go. Again after the context was lost, which takes them. */
+function prepare(gl: WebGL2RenderingContext) {
+  const program = link(gl);
+  const at = (name: string) => gl.getUniformLocation(program, name);
+  gl.useProgram(program);
+  gl.bindVertexArray(gl.createVertexArray());
+  gl.uniform1i(at('uGlyph'), 0);
+  uploadGlyph(gl);
+  return {
+    res: at('uRes'), dpr: at('uDpr'), pitch: at('uPitch'), t: at('uT'), ring: at('uRing'), turn: at('uTurn'),
+    fx: at('uFx'), look: at('uLook'), box: at('uBox'), mouse: at('uMouse'),
   };
 }
 

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use cloud::llm::ChatRequest;
 use dictation::FocusContext;
-use dictation::check;
+use dictation::check::{self, Rejection};
 
 use super::language_model;
 use super::message::{Message, Step};
@@ -19,7 +19,11 @@ pub(super) struct Polished {
 
 pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Polished {
     let unchanged = |warning: Option<Message>| Polished { text: text.to_owned(), warning };
-    let skipped = |reason: &str| unchanged(Some(Message::new(Step::Cleanup, reason)));
+    let skipped = |reason: &str| {
+        let message = Message::new(Step::Cleanup, reason);
+        log::info!("cleanup skipped: {}", message.why.in_log());
+        unchanged(Some(message))
+    };
     if check::should_skip_model(text) {
         return unchanged(None);
     }
@@ -42,7 +46,9 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
             let output = check::normalize_model_output(&completion.text, text);
             let protected = check::protected_terms(text, &context.terms);
             let screen = context.screen_text();
-            match check::rejection_reason(text, &output, completion.finish_reason.as_deref(), &protected, &screen) {
+            let rejection =
+                check::rejection_reason(text, &output, completion.finish_reason.as_deref(), &protected, &screen);
+            match rejection.filter(|&rejection| is_reason_enough(rejection, &settings.dictate_prompt)) {
                 None => Polished { text: output, warning: None },
                 Some(reason) => {
                     log::info!("model output rejected: {}", reason.as_str());
@@ -52,9 +58,23 @@ pub(super) fn run(settings: &Settings, context: &FocusContext, text: &str) -> Po
             }
         }
         // either way the text goes in as recognized, and the capsule says why
-        Err(error) => {
-            log::info!("cleanup skipped: {error}");
-            skipped(&error.to_string())
-        }
+        Err(error) => skipped(&error.to_string()),
+    }
+}
+
+/// A prompt of the user's own may ask for a summary, which leaves out most of what was said.
+fn is_reason_enough(rejection: Rejection, own_prompt: &str) -> bool {
+    rejection != Rejection::LeftOut || own_prompt.trim().is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_users_own_prompt_may_ask_for_a_summary() {
+        assert!(is_reason_enough(Rejection::LeftOut, " "));
+        assert!(!is_reason_enough(Rejection::LeftOut, "Sum it up in one sentence."));
+        assert!(is_reason_enough(Rejection::Answered, "Sum it up in one sentence."));
     }
 }

@@ -4,12 +4,14 @@
 
 mod clipboard;
 mod keyboard;
+mod shortcut;
 
 use atspi::proxy::component::ComponentProxyBlocking;
 
 use crate::focus::FocusTarget;
 use crate::focus::linux::bus;
 pub(super) use clipboard::{holds, put_text, save_clipboard};
+use shortcut::Shortcut;
 
 /// Linux input methods (IBus, Fcitx) pass Ctrl+V through, so nothing is switched.
 pub(super) struct InputSwitch;
@@ -47,6 +49,19 @@ pub(super) fn copy_selection() -> Option<String> {
     None
 }
 
+/// As far as the hotkeys' listener has heard.
+pub(super) fn is_modifier_held() -> bool {
+    crate::hotkey::is_modifier_held()
+}
+
+pub(super) fn may_lose_keys(_target: &FocusTarget) -> bool {
+    false
+}
+
 pub(super) fn press_paste(target: &FocusTarget) -> Result<(), String> {
-    keyboard::press_paste(&target.app_id)
+    let shortcut = Shortcut::of(&target.app_id);
+    if shortcut == Shortcut::ShiftInsert {
+        clipboard::select_too();
+    }
+    keyboard::press(shortcut.keys())
 }

@@ -1,4 +1,5 @@
-//! The bounded walk over a window's elements that collects its text.
+//! The bounded walks over a window's elements: the one that collects its text, and the one that
+//! looks for the focused element where the system cannot be asked for it.
 //!
 //! Ported from `AXWindowTextReader.collectTexts`. Generic over the element type and the
 //! function that reads one element, so every system shares it and tests use fake trees.
@@ -96,6 +97,41 @@ pub(crate) fn collect_texts<E>(
         }
     }
     result
+}
+
+/// What [`find`] is told about an element.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) enum Look<E> {
+    Found,
+    /// Not this one; these are inside it.
+    Inside(Vec<E>),
+}
+
+/// The first element inside `root` that `look` says is the one, within the same limits. Depth
+/// first: what is looked for is far down, and the first way down that is open mostly leads there.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn find<E>(
+    root: E,
+    limits: &Limits,
+    mut elapsed: impl FnMut() -> Duration,
+    mut look: impl FnMut(&E) -> Look<E>,
+) -> Option<E> {
+    let mut stack = vec![(root, 0)];
+    let mut visited = 0;
+    while let Some((element, depth)) = stack.pop() {
+        if visited >= limits.max_elements || elapsed() >= limits.time_budget {
+            return None;
+        }
+        visited += 1;
+        match look(&element) {
+            Look::Found => return Some(element),
+            Look::Inside(children) if depth < limits.max_depth => {
+                stack.extend(children.into_iter().rev().map(|child| (child, depth + 1)));
+            }
+            Look::Inside(_) => {}
+        }
+    }
+    None
 }
 
 /// The first `max` characters of `text`.
@@ -214,6 +250,42 @@ mod tests {
         );
         assert_eq!(collected.texts, ["kept"]);
         assert_eq!(collected.visited, 3);
+    }
+
+    fn find_in(root: Fake, limits: &Limits) -> (Option<Fake>, usize) {
+        let mut looked = 0;
+        let found = find(
+            root,
+            limits,
+            || Duration::ZERO,
+            |element| {
+                looked += 1;
+                if element.role == "focused" { Look::Found } else { Look::Inside(element.children.clone()) }
+            },
+        );
+        (found, looked)
+    }
+
+    #[test]
+    fn finds_the_one_element_and_stops_there() {
+        let focused = Fake { role: "focused", texts: vec!["here"], children: vec![] };
+        let window = group(vec![text("title"), group(vec![text("list"), group(vec![focused])]), text("status")]);
+        let (found, looked) = find_in(window, &Limits::default());
+        assert_eq!(found.unwrap().texts, ["here"]);
+        assert_eq!(looked, 6, "everything before it, and nothing after");
+    }
+
+    #[test]
+    fn gives_up_looking_at_the_limits() {
+        let focused = || Fake { role: "focused", ..Fake::default() };
+        let wide = group((0..50).map(|_| text("row")).chain([focused()]).collect());
+        let (found, looked) = find_in(wide, &Limits { max_elements: 10, ..Limits::default() });
+        assert!(found.is_none() && looked == 10);
+        let deep = group(vec![group(vec![focused()])]);
+        assert!(find_in(deep.clone(), &Limits { max_depth: 1, ..Limits::default() }).0.is_none());
+        assert!(find_in(deep.clone(), &Limits { max_depth: 2, ..Limits::default() }).0.is_some());
+        let late = find(deep, &Limits::default(), || Duration::from_secs(1), |_| Look::Found);
+        assert!(late.is_none());
     }
 
     #[test]

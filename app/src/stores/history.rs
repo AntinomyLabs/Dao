@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +50,9 @@ impl HistoryItem {
 pub struct History {
     path: PathBuf,
     items: Vec<HistoryItem>,
+    /// The ids that have left the list in this run. A dictation that is being recognized again
+    /// meanwhile must not bring its item back.
+    gone: HashSet<String>,
     recordings: Recordings,
 }
 
@@ -56,36 +61,45 @@ impl History {
         let path = dir.join("history.json");
         let read = files::read_json::<Vec<HistoryItem>>(&path);
         let recordings = Recordings::at(&dir.join("recordings"));
-        // With the list unreadable there is no telling which recordings are still wanted.
-        if let Ok(items) = &read {
+        // With a list set aside, now or earlier, there is no telling which recordings are still wanted.
+        if let Ok(items) = &read
+            && files::damaged_copies(&path).is_empty()
+        {
             let failed = items.iter().flatten().filter(|item| item.failed.is_some());
             recordings.keep_only(&failed.map(|item| item.id.as_str()).collect());
         }
-        Self { path, items: read.ok().flatten().unwrap_or_default(), recordings }
+        Self { path, items: read.ok().flatten().unwrap_or_default(), gone: HashSet::new(), recordings }
     }
 
     pub fn items(&self) -> &[HistoryItem] {
         &self.items
     }
 
-    /// Adds a finished dictation, in place of its failed attempt if there was one.
-    pub fn add(&mut self, item: HistoryItem) {
-        self.recordings.delete(&item.id);
-        self.put(item);
+    /// Adds a finished dictation, in place of its failed attempt if there was one. False if it
+    /// was not written down: it is then in the list until 道 quits, unless it [`is_gone`](Self::is_gone).
+    pub fn add(&mut self, item: HistoryItem) -> bool {
+        let id = item.id.clone();
+        let saved = self.put(item);
+        // not before: until the text is written down, the recording is all there is
+        if saved {
+            self.recordings.delete(&id);
+        }
+        saved
     }
 
-    /// Adds a dictation whose recognition failed, with its recording. False if the recording
-    /// could not be saved: then there is nothing to try again with, and no item.
-    /// One recognized meanwhile, by another try, stays as it is.
+    /// Adds a dictation whose recognition failed, with its recording. False as for
+    /// [`add`](Self::add), and if the recording could not be saved: then there is nothing to try
+    /// again with, and no item. One recognized meanwhile, by another try, stays as it is.
     pub fn add_failed(&mut self, item: HistoryItem, audio: &Audio) -> bool {
         if self.items.iter().any(|other| other.id == item.id && other.failed.is_none()) {
             return true;
         }
-        let saved = self.recordings.save(&item.id, audio);
-        if saved {
-            self.put(item);
-        }
-        saved
+        !self.is_gone(&item.id) && self.recordings.save(&item.id, audio) && self.put(item)
+    }
+
+    /// The user deleted it, or it was one too many. It cannot be added again.
+    pub fn is_gone(&self, id: &str) -> bool {
+        self.gone.contains(id)
     }
 
     pub fn get(&self, id: &str) -> Option<&HistoryItem> {
@@ -98,32 +112,61 @@ impl History {
         Some((item.clone(), self.recordings.load(id)?))
     }
 
-    pub fn remove(&mut self, id: &str) {
+    /// Deletes an item and its recording. On an error it is still there.
+    pub fn remove(&mut self, id: &str) -> io::Result<()> {
+        if let Some(index) = self.items.iter().position(|item| item.id == id) {
+            let item = self.items.remove(index);
+            if let Err(error) = self.save() {
+                self.items.insert(index, item);
+                return Err(error);
+            }
+        }
+        self.gone.insert(id.to_owned());
         self.recordings.delete(id);
-        self.items.retain(|item| item.id != id);
-        self.save();
+        Ok(())
     }
 
-    pub fn clear(&mut self) {
-        self.items.drain(..).for_each(|item| self.recordings.delete(&item.id));
-        self.save();
+    /// Deletes everything, lists that were set aside as damaged included. On an error some of it
+    /// is still there.
+    pub fn clear(&mut self) -> io::Result<()> {
+        let items = std::mem::take(&mut self.items);
+        if let Err(error) = self.save() {
+            self.items = items;
+            return Err(error);
+        }
+        self.gone.extend(items.into_iter().map(|item| item.id));
+        self.recordings.keep_only(&HashSet::new());
+        let damaged = files::damaged_copies(&self.path).into_iter().map(std::fs::remove_file);
+        damaged.fold(Ok(()), io::Result::and)
     }
 
-    fn put(&mut self, item: HistoryItem) {
+    /// Whether the list was written down with `item` in it.
+    fn put(&mut self, item: HistoryItem) -> bool {
+        if self.is_gone(&item.id) {
+            return false;
+        }
         match self.items.iter_mut().find(|other| other.id == item.id) {
             Some(before) => *before = item,
             None => self.items.insert(0, item),
         }
-        for old in self.items.drain(LIMIT.min(self.items.len())..) {
-            self.recordings.delete(&old.id);
+        let too_many = self.items.split_off(LIMIT.min(self.items.len()));
+        let saved = self.save().is_ok();
+        for old in too_many {
+            // the list on the disk may still name it
+            if saved {
+                self.recordings.delete(&old.id);
+            }
+            self.gone.insert(old.id);
         }
-        self.save();
+        saved
     }
 
-    fn save(&self) {
-        if let Err(error) = files::write_json(&self.path, &self.items) {
+    fn save(&self) -> io::Result<()> {
+        let saved = files::write_json(&self.path, &self.items);
+        if let Err(error) = &saved {
             log::warn!("history not saved: {error}");
         }
+        saved
     }
 }
 
@@ -143,6 +186,10 @@ mod tests {
             seconds: 1.0,
             failed: failed.then(why),
         }
+    }
+
+    fn sound() -> Audio {
+        Audio::new(vec![0.5; 1_600])
     }
 
     fn folder(name: &str) -> PathBuf {
@@ -191,9 +238,9 @@ mod tests {
             history.add_failed(item(id, true), &audio);
         }
         let file = |id: &str| dir.join(format!("recordings/{id}.wav"));
-        history.remove("a");
+        history.remove("a").unwrap();
         assert!(!file("a").exists() && file("b").exists());
-        history.clear();
+        history.clear().unwrap();
         assert!(!file("b").exists());
 
         std::fs::write(file("left-behind"), b"RIFF").unwrap();
@@ -215,6 +262,66 @@ mod tests {
         history.add(item("b", false));
         assert!(dir.join("recordings/a.wav").exists());
         assert_eq!(std::fs::read(dir.join("history.json.damaged")).unwrap().len(), whole.len() - 3);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_list_set_aside_earlier_still_protects_the_recordings() {
+        let dir = folder("damaged-before");
+        let mut history = History::load(&dir);
+        history.add_failed(item("a", true), &sound());
+        let (list, aside) = (dir.join("history.json"), dir.join("history.json.damaged"));
+        std::fs::write(&list, "[{").unwrap();
+        History::load(&dir);
+
+        // the next launch finds no list, the one after that a new one
+        let mut history = History::load(&dir);
+        history.add(item("b", false));
+        let mut history = History::load(&dir);
+        assert!(dir.join("recordings/a.wav").exists() && aside.exists());
+
+        history.clear().unwrap();
+        assert!(!dir.join("recordings/a.wav").exists() && !aside.exists(), "cleared means all of it");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_deleted_item_does_not_come_back_when_its_retry_is_done() {
+        let dir = folder("gone");
+        let mut history = History::load(&dir);
+        for id in ["deleted", "cleared"] {
+            assert!(history.add_failed(item(id, true), &sound()));
+        }
+        // deleted while they are being recognized again
+        history.remove("deleted").unwrap();
+        history.clear().unwrap();
+        for id in ["deleted", "cleared"] {
+            assert!(!history.add(item(id, false)) && !history.add_failed(item(id, true), &sound()));
+            assert!(history.is_gone(id) && !dir.join(format!("recordings/{id}.wav")).exists());
+        }
+        assert!(history.items().is_empty() && History::load(&dir).items().is_empty());
+        assert!(history.add(item("new", false)));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn nothing_is_lost_or_called_saved_when_the_list_cannot_be_written() {
+        let dir = folder("full");
+        let mut history = History::load(&dir);
+        assert!(history.add_failed(item("a", true), &sound()));
+        // in the way of every save
+        let block = dir.join("history.json.part");
+        std::fs::create_dir(&block).unwrap();
+
+        assert!(!history.add(item("a", false)));
+        assert!(dir.join("recordings/a.wav").exists(), "the text is not on the disk yet");
+        assert!(!history.add_failed(item("b", true), &sound()));
+        assert!(history.remove("a").is_err() && history.clear().is_err());
+        assert_eq!(history.items().len(), 2, "what is still on the disk is still shown");
+
+        std::fs::remove_dir(&block).unwrap();
+        assert!(history.add(item("c", false)));
+        assert_eq!(History::load(&dir).items(), history.items());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

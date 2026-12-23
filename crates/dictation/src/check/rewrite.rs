@@ -2,8 +2,9 @@
 //! the words whether the answer is right; the user sees it at once and can undo it. What is caught
 //! here is an answer that is not the text itself.
 
-use super::Rejection;
-use crate::text::starts_with_ignoring_ascii_case;
+use super::thinking::without_thinking;
+use super::{Rejection, unfinished};
+use crate::text::{opens_with, straight_apostrophes};
 
 /// Openers of a line that introduces the text ("Here is the shorter version:").
 const INTRODUCTIONS: &[&str] =
@@ -12,11 +13,11 @@ const INTRODUCTIONS: &[&str] =
 /// `output` ready to take the place of `selected`, with the same blanks and line breaks around it.
 /// The same as `selected` when the model saw nothing to change.
 pub fn rewritten(selected: &str, output: &str, finish_reason: Option<&str>) -> Result<String, Rejection> {
-    if finish_reason == Some("length") {
-        return Err(Rejection::FinishLength);
+    if let Some(rejection) = unfinished(finish_reason) {
+        return Err(rejection);
     }
     let text = selected.trim();
-    let mut output = output.trim();
+    let mut output = without_thinking(output, selected);
     if let Some(inner) = output.strip_prefix("<selected_text>").and_then(|rest| rest.strip_suffix("</selected_text>")) {
         output = inner.trim();
     }
@@ -36,7 +37,7 @@ fn is_introduced(text: &str) -> bool {
     let first = text.lines().next().unwrap_or_default().trim_end();
     first.len() < text.len()
         && first.ends_with([':', '：'])
-        && INTRODUCTIONS.iter().any(|opener| starts_with_ignoring_ascii_case(first, opener))
+        && INTRODUCTIONS.iter().any(|opener| opens_with(&straight_apostrophes(first), opener))
 }
 
 #[cfg(test)]
@@ -59,9 +60,27 @@ mod tests {
     #[test]
     fn an_answer_that_is_not_the_text_is_not_used() {
         assert_eq!(rewritten("x", "half of i", Some("length")), Err(Rejection::FinishLength));
+        assert_eq!(rewritten("x", "half of i", Some("content_filter")), Err(Rejection::Unfinished));
         assert_eq!(rewritten("x", " \n", None), Err(Rejection::Empty));
         assert_eq!(rewritten("明天见", "好的，以下是改写后的文字：\n明日再会", None), Err(Rejection::Answered));
         assert_eq!(rewritten("See you", "Here's a politer version:\n\nSee you soon", None), Err(Rejection::Answered));
+    }
+
+    #[test]
+    fn a_curly_apostrophe_introduces_as_well() {
+        assert_eq!(rewritten("See you", "Here’s a politer version:\n\nSee you soon", None), Err(Rejection::Answered));
+    }
+
+    #[test]
+    fn the_thinking_never_takes_the_place_of_the_selection() {
+        let thought = "<think>\nThey want it politer.\n</think>\n\n";
+        assert_eq!(rewritten("明天见\n", &format!("{thought}明日再会"), None).unwrap(), "明日再会\n");
+        assert_eq!(rewritten("明天见", "They want it politer.\n</think>\n明日再会", None).unwrap(), "明日再会");
+        let fenced = format!("{thought}<selected_text>\n明日再会\n</selected_text>");
+        assert_eq!(rewritten("明天见", &fenced, Some("stop")).unwrap(), "明日再会");
+        assert_eq!(rewritten("明天见", "<think>\nThey want it politer.", Some("stop")), Err(Rejection::Empty));
+        // Text about such tags is changed like any other.
+        assert_eq!(rewritten("<think>a</think> b", "<think>a</think> c", None).unwrap(), "<think>a</think> c");
     }
 
     #[test]

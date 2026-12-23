@@ -50,10 +50,6 @@ pub(super) fn request(kind: PermissionKind) {
     }
 }
 
-pub(super) fn hint(_kind: PermissionKind) -> Option<&'static str> {
-    None
-}
-
 fn microphone_status() -> Option<AVAuthorizationStatus> {
     // SAFETY: AVMediaTypeAudio is a constant NSString exported by AVFoundation, and audio is
     // one of the two media types this method accepts.

@@ -47,7 +47,7 @@ fn asked() -> MutexGuard<'static, Asked> {
 /// Turns on the web content of app `pid` the first time it is dictated into. True when it was
 /// just turned on: elements read before are from the empty tree, so read them again.
 pub(super) fn turn_on(pid: u32) -> bool {
-    if asked().processes.contains_key(&pid) || switch(pid) != Some(true) {
+    if pid == std::process::id() || asked().processes.contains_key(&pid) || switch(pid) != Some(true) {
         return false;
     }
     log::info!("turned on the web content of an Electron app");

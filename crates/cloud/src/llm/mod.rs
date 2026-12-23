@@ -10,8 +10,8 @@ mod presets;
 
 use std::time::Duration;
 
-pub(crate) use client::is_allowed;
-pub use client::{ChatClient, is_on_this_network};
+pub use crate::address::is_on_this_network;
+pub use client::ChatClient;
 pub use codec::{Codec, OpenAi, OpenRouter};
 pub use presets::{PROVIDERS, Provider, provider};
 

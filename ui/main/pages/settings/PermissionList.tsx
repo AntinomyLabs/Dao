@@ -1,6 +1,7 @@
 import { Check, ShieldCheck } from 'lucide-react';
 import type { PermissionKind, Permissions, PermissionState } from '../../../shared/api';
 import { Button } from '../../components/Button';
+import { CopyButton } from '../../components/CopyButton';
 import { Row } from '../../components/Row';
 import { useT } from '../../i18n';
 import { appInfo } from '../../state/app';
@@ -17,7 +18,10 @@ interface Props {
   onRequest: (kind: PermissionKind) => void;
 }
 
-/** A card with one row per permission this system asks for; the rest are left out. */
+/**
+ * A card with one row per permission this system asks for; the rest are left out. Where it has
+ * nothing to ask with (Linux), one more row has the command that grants all of them.
+ */
 export function PermissionList({ permissions, onRequest }: Props) {
   const t = useT();
   if (!permissions) return null;
@@ -30,6 +34,9 @@ export function PermissionList({ permissions, onRequest }: Props) {
       </p>
     );
   }
+
+  const command = appInfo().permissionCommand;
+  const isMissing = kinds.some((kind) => permissions[kind] !== 'granted');
 
   return (
     <div className="card list">
@@ -52,7 +59,7 @@ export function PermissionList({ permissions, onRequest }: Props) {
               {state === 'granted' && <Check />}
               {t.permission.states[state]}
             </span>
-            {state !== 'granted' && (
+            {state !== 'granted' && !command && (
               <Button
                 small
                 variant={state === 'notDetermined' ? 'primary' : 'secondary'}
@@ -63,6 +70,20 @@ export function PermissionList({ permissions, onRequest }: Props) {
           </Row>
         );
       })}
+      {command && isMissing && (
+        <Row
+          id="permission-command"
+          title={t.permission.byHand}
+          note={
+            <>
+              {t.permission.byHandNote}
+              <code className="command selectable">{command}</code>
+            </>
+          }
+        >
+          <CopyButton text={command} label={t.permission.copyCommand} />
+        </Row>
+      )}
     </div>
   );
 }

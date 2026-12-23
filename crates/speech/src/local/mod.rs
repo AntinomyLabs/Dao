@@ -4,7 +4,11 @@
 mod catalog;
 mod download;
 mod engine;
+mod join;
+mod made_up;
+mod moss;
+mod pieces;
 
 pub use catalog::{DEFAULT_MODEL, MODELS, Model, find};
 pub use download::{DownloadError, clean_up, download, installed_path};
-pub use engine::LocalRecognizer;
+pub use engine::{LocalRecognizer, rest_when_idle};

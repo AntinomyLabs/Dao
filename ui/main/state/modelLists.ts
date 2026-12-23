@@ -52,13 +52,15 @@ async function load(listFor: ListFor, source: string, refresh: boolean) {
 export function useModelList(listFor: ListFor) {
   const source = useSettings((s) => sourceOf(listFor, s));
   const entry = useStore(stores[listFor]);
+  // a list that takes a key is not asked for before the note on online services is read
+  const accepted = useSettings((s) => s.cloudNoticeAccepted);
 
   useEffect(() => {
     const kept = stores[listFor].get();
     if (!source || (kept?.source === source && (kept.loading || fresh(kept.list)))) return;
     // the Rust side asks the service the saved settings name, so wait for a change to be saved
     void whenSaved().then(() => load(listFor, source, false));
-  }, [listFor, source]);
+  }, [listFor, source, accepted]);
 
   const current = entry?.source === source ? entry : null;
   return {

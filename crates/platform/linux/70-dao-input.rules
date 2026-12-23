@@ -1,0 +1,4 @@
+# Lets whoever sits at this computer use 道: it hears the hotkey through /dev/input and types the
+# paste shortcut through /dev/uinput. Their other programs can then read the keyboard too.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"

@@ -42,11 +42,10 @@ impl TapDetector {
     pub fn handle(&mut self, input: KeyInput, now: Instant) -> Option<Heard> {
         match input {
             KeyInput::Hotkey { down: true, others_held } => {
-                // Held keys repeat on some systems; only the first press counts.
-                if self.down.is_none() {
-                    self.down = Some(now);
-                    self.spoiled = others_held;
-                }
+                // `handy-keys` leaves out the repeats of a held modifier. A press on top of another
+                // means that the release of that one was missed.
+                self.down = Some(now);
+                self.spoiled = others_held;
                 None
             }
             KeyInput::Hotkey { down: false, .. } => {
@@ -72,6 +71,39 @@ impl TapDetector {
     /// Forgets a press in progress.
     pub fn reset(&mut self) {
         *self = Self::default();
+    }
+}
+
+/// Notices keys that went down while the hotkey was held and that no event told of: under secure
+/// input macOS keeps them to itself, and Right Option with a letter looks like Right Option alone.
+#[derive(Debug, Default)]
+pub(crate) struct UnheardKeys {
+    /// When the hotkey went down, and how many key presses the system had counted by then.
+    at_press: Option<(Instant, u32)>,
+}
+
+impl UnheardKeys {
+    /// Feeds one event that came at `now`, with the system's count of key presses if it keeps one.
+    /// True at the hotkey's release when another key went down since its press. `are_ours` says
+    /// whether 道 has pressed keys itself since a moment; the count then says nothing.
+    pub fn came_before(
+        &mut self,
+        input: KeyInput,
+        now: Instant,
+        counted: Option<u32>,
+        are_ours: impl FnOnce(Instant) -> bool,
+    ) -> bool {
+        match input {
+            KeyInput::Hotkey { down: true, .. } => {
+                self.at_press = counted.map(|counted| (now, counted));
+                false
+            }
+            KeyInput::Hotkey { down: false, .. } => {
+                let pressed = self.at_press.take().zip(counted);
+                pressed.is_some_and(|((since, before), counted)| counted != before && !are_ours(since))
+            }
+            _ => false,
+        }
     }
 }
 
@@ -168,6 +200,56 @@ mod tests {
     #[test]
     fn repeated_press_while_held_still_taps_once() {
         assert_eq!(run(&[DOWN, DOWN, DOWN, UP]), vec![Heard::Tap]);
+    }
+
+    #[test]
+    fn a_missed_release_does_not_cost_the_next_tap() {
+        let mut detector = TapDetector::default();
+        let now = Instant::now();
+        detector.handle(DOWN, now);
+        detector.handle(KeyInput::OtherKey, now);
+        // its release never came, and some time later the user taps
+        assert_eq!(detector.handle(DOWN, now + Duration::from_secs(30)), None);
+        assert_eq!(detector.handle(UP, now + Duration::from_millis(30_200)), Some(Heard::Tap));
+    }
+
+    /// Whether another key went down between a press and a release, by the system's counts.
+    fn unheard(at_press: Option<u32>, at_release: Option<u32>, ours: bool) -> bool {
+        let mut keys = UnheardKeys::default();
+        let now = Instant::now();
+        assert!(!keys.came_before(DOWN, now, at_press, |_| ours));
+        keys.came_before(UP, now + Duration::from_millis(200), at_release, |since| {
+            assert_eq!(since, now);
+            ours
+        })
+    }
+
+    #[test]
+    fn a_key_the_system_counted_but_did_not_tell_of_is_noticed() {
+        // Right Command and V in a password field
+        assert!(unheard(Some(41), Some(42), false));
+        assert!(unheard(Some(u32::MAX), Some(0), false));
+        assert!(!unheard(Some(41), Some(41), false));
+    }
+
+    #[test]
+    fn our_own_keys_and_systems_that_do_not_count_say_nothing() {
+        // the text of an earlier dictation went in during the tap
+        assert!(!unheard(Some(41), Some(42), true));
+        assert!(!unheard(None, None, false));
+        assert!(!unheard(None, Some(42), false));
+    }
+
+    #[test]
+    fn only_keys_since_the_last_press_are_noticed() {
+        let mut keys = UnheardKeys::default();
+        let now = Instant::now();
+        let mut feed = |input, counted| keys.came_before(input, now, Some(counted), |_| false);
+        assert!(!feed(UP, 5), "a release without a press");
+        assert!(!feed(DOWN, 6));
+        assert!(!feed(KeyInput::OtherModifier, 7));
+        assert!(!feed(DOWN, 8), "the release before it was missed");
+        assert!(!feed(UP, 8));
     }
 
     #[test]

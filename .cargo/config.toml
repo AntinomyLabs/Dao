@@ -1,0 +1,5 @@
+[env]
+# The speech engine is built for every computer of the last ten years or so (AVX2 on x86), not for
+# the very processor it is built on, on which alone it might run. `speech::local` checks for that.
+# On a Mac it does so by itself.
+TRANSCRIBE_CMAKE_ARGS = "-DGGML_NATIVE=OFF"

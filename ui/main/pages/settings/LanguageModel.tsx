@@ -6,14 +6,14 @@ import { SettingText } from '../../components/SettingText';
 import { useT } from '../../i18n';
 import { llmService, llmServices } from '../../state/llmServices';
 import { reloadModelList } from '../../state/modelLists';
-import { setSetting, useSetting } from '../../state/settings';
+import { setSetting, useSetting, useSettings } from '../../state/settings';
 import { KeyForm } from './KeyForm';
 import { OnlineModelRow } from './OnlineModelRow';
 
 const TIMEOUTS = [4, 6, 8, 10, 12, 15, 20, 30];
 
-/** The service that Dictate and Style send the recognized text to. */
-export function LanguageModel() {
+/** The service that Dictate and the rewrite key send text to; `forRewrites`: only the latter uses it now. */
+export function LanguageModel({ forRewrites = false }: { forRewrites?: boolean }) {
   const t = useT();
   const provider = useSetting('llmProvider');
   const timeout = useSetting('llmTimeoutSeconds');
@@ -22,10 +22,15 @@ export function LanguageModel() {
   const words = t.llm.services;
   const local = provider === 'local';
   const custom = provider === 'custom';
+  const noAddress = useSettings((s) => s.llmBaseUrl.trim() === '') && custom;
   const timeouts = TIMEOUTS.includes(timeout) ? TIMEOUTS : [...TIMEOUTS, timeout].sort((a, b) => a - b);
 
   return (
-    <Section title={t.llm.title} note={t.llm.lead} className="llm">
+    <Section
+      title={forRewrites ? t.llm.forRewrites : t.llm.title}
+      note={forRewrites ? t.llm.forRewritesLead : t.llm.lead}
+      className="llm"
+    >
       <Row id="llm-provider" title={t.llm.provider} note={words[provider]?.note ?? service?.note}>
         <Select
           aria-labelledby="llm-provider"
@@ -53,21 +58,25 @@ export function LanguageModel() {
         note={local ? t.llm.localModel : custom ? t.llm.customModel : t.llm.modelNote}
         service={words[provider]?.name ?? service?.name ?? provider}
       />
-      <Row id="llm-timeout" title={t.llm.timeout} note={t.llm.timeoutNote}>
-        <Select
-          aria-labelledby="llm-timeout"
-          value={String(timeout)}
-          options={timeouts.map((s) => ({ value: String(s), label: t.llm.seconds(s) }))}
-          onChange={(value) => setSetting('llmTimeoutSeconds', Number(value))}
-        />
-      </Row>
+      {/* a rewrite has a time limit of its own */}
+      {!forRewrites && (
+        <Row id="llm-timeout" title={t.llm.timeout} note={t.llm.timeoutNote}>
+          <Select
+            aria-labelledby="llm-timeout"
+            value={String(timeout)}
+            options={timeouts.map((s) => ({ value: String(s), label: t.llm.seconds(s) }))}
+            onChange={(value) => setSetting('llmTimeoutSeconds', Number(value))}
+          />
+        </Row>
+      )}
       {/* keyed: another service starts without the last one's check result */}
       <KeyForm
         key={provider}
         name="llm"
         check={checkLanguageModel}
         optional={service?.needsKey === false}
-        note={provider === 'openrouter' ? t.llm.openrouterKey : undefined}
+        disabled={noAddress}
+        note={provider === 'openrouter' ? t.llm.openrouterKey : noAddress ? t.llm.addressFirst : undefined}
         // a list shown only with a key may be there now
         onSaved={() => reloadModelList('languageModel')}
       />

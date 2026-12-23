@@ -191,6 +191,7 @@ const en = {
     provider: 'Who listens',
     /** In place of what the downloadable models say about themselves in English. */
     modelWords: {} as Partial<Record<string, { languages?: string; note: string }>>,
+    downloading: (name: string) => `Downloading ${name}`,
     downloadFailed: (reason: string) => `The download failed: ${reason}`,
     apple: 'Apple’s recognizer',
     appleNote: 'Built into macOS. Nothing to download, and your voice stays on this Mac.',
@@ -237,7 +238,13 @@ const en = {
   llm: {
     title: 'Language model',
     lead: 'Used by Dictate, and by the rewrite key. It receives the recognized text, the app’s name, a few hint words, and whatever you allow above; for a rewrite, also the text you selected.',
+    rewriting: 'Rewriting',
+    forRewrites: 'Language model for rewriting',
+    forRewritesNote: 'As spoken doesn’t need one. The rewrite key does, to change the text you selected.',
+    forRewritesLead: 'Used only by the rewrite key. It receives the text you selected and how you said to change it, the app’s name and a few hint words.',
+    setUp: 'Set up',
     openrouterKey: 'Leave it empty to use your OpenRouter key from Recognition.',
+    addressFirst: 'Enter the base URL first: the key is only for the server there.',
     provider: 'Service',
     services: {} as ServiceWords,
     baseUrl: 'Base URL',
@@ -316,6 +323,9 @@ const en = {
     openSettings: 'Open Settings',
     noneNeeded: 'Nothing to allow on this system.',
     nowAllowed: (name: string) => `${name} is allowed. Thank you!`,
+    byHand: 'Allow both in a terminal',
+    byHandNote: 'Linux has no window to ask you with. Run this once; it counts at once. Other programs you run can then read the keyboard too.',
+    copyCommand: 'Copy command',
     staleHint: 'Already on in System Settings but still not allowed here? Select 道 in that list, remove it with −, then click Open Settings again and switch it back on.',
   },
 
@@ -569,8 +579,11 @@ const zh: Strings = {
     modelWords: {
       'sensevoice-small': { note: '最快、最小，中英混说很准。商用前请先看模型的许可。' },
       'qwen3-asr-0.6b': { languages: '30 种语言 · 22 种中文方言', note: '长句和难句更准，速度慢一些。Apache-2.0 许可。' },
-      'whisper-large-v3-turbo': { languages: '99 种语言', note: '适合前两个不支持的语言。MIT 许可。' },
+      'qwen3-asr-1.7b': { languages: '30 种语言 · 22 种中文方言', note: '比 0.6B 更准，但体积大一倍多，更慢，也更占内存。Apache-2.0 许可。' },
+      'moss-transcribe-diarize-0.9b': { note: '为多人长录音而做；这里只留下说的话，不标是谁说的。Apache-2.0 许可。' },
+      'whisper-large-v3-turbo': { languages: '99 种语言', note: '适合其他模型不支持的语言。MIT 许可。' },
     },
+    downloading: (name) => `正在下载 ${name}`,
     downloadFailed: (reason) => `下载没成功：${reason}`,
     apple: '苹果自带识别',
     appleNote: 'macOS 自带，无需下载，声音只留在这台 Mac 上。',
@@ -616,7 +629,13 @@ const zh: Strings = {
   llm: {
     title: '语言模型',
     lead: '整理和改写都用它。它会收到识别出的文字、应用名称、少量提示词，以及你在上面允许的内容；改写时还有你选中的文字。',
+    rewriting: '改写',
+    forRewrites: '改写用的语言模型',
+    forRewritesNote: '原样输入用不到语言模型。用改写键修改选中的文字时才需要。',
+    forRewritesLead: '只有改写键会用到它。它会收到你选中的文字、你说的改法、应用名称和少量提示词。',
+    setUp: '设置',
     openrouterKey: '留空时，会使用“识别”里的 OpenRouter 密钥。',
+    addressFirst: '先填接口地址，密钥只会发给那个地址。',
     provider: '服务',
     services: {
       openrouter: { note: '适合整理的高速付费模型，每句大约 0.0001 美元。' },
@@ -707,6 +726,9 @@ const zh: Strings = {
     openSettings: '打开系统设置',
     noneNeeded: '这个系统不需要额外授权。',
     nowAllowed: (name: string) => `已获得${name}权限，谢谢！`,
+    byHand: '在终端里一次允许这两项',
+    byHandNote: 'Linux 没有可以弹出来问你的窗口。把这条命令运行一次，马上就生效。之后你运行的其他程序也能读到键盘输入。',
+    copyCommand: '复制命令',
     staleHint: '系统设置里已经打开，这里还是“未允许”？在那个列表里选中“道”，点“−”删掉，再回来点“打开系统设置”，重新打开开关。',
   },
 

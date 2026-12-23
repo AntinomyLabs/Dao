@@ -18,6 +18,8 @@ pub(crate) enum Failure {
     Network,
     /// An error status, with the service's message (empty if it gave none).
     Status(u16, String),
+    /// Sent on to another server, which is not asked: see `http`.
+    Redirected,
     /// An answer that is not in the expected shape.
     InvalidResponse,
 }
@@ -28,14 +30,16 @@ impl Failure {
     }
 
     pub(crate) fn from_status(status: u16, body: &[u8]) -> Self {
-        Self::Status(status, service_message(body))
+        if (300..400).contains(&status) { Self::Redirected } else { Self::Status(status, service_message(body)) }
     }
 
     /// The short reason to show when the user has to fix something: the key, credits, the
     /// model. None for trouble that may pass, such as a timeout, a rate limit or a server error.
     pub(crate) fn setup_reason(&self) -> Option<&'static str> {
-        let Self::Status(status, message) = self else {
-            return None;
+        let (status, message) = match self {
+            Self::Status(status, message) => (status, message),
+            Self::Redirected => return Some("the address leads to another server"),
+            Self::TimedOut | Self::Network | Self::InvalidResponse => return None,
         };
         match status {
             401 => Some("API key rejected"),
@@ -53,7 +57,12 @@ impl Failure {
             }
             // OpenRouter, when no provider of the model keeps to "data_collection": "deny".
             404 if message.contains("data policy") => Some("only providers that may train on it serve this model"),
-            404 => Some("model not found"),
+            // OpenRouter names no model when none of its providers has it.
+            404 if ["model", "no endpoints found"].iter().any(|words| message.to_lowercase().contains(words)) => {
+                Some("model not found")
+            }
+            // A server is there, and knows no such call: the "/v1" is missing, most likely.
+            404 => Some("no service at this address"),
             400 if is_unknown_model(&message.to_lowercase()) => Some("model not found"),
             _ => None,
         }
@@ -72,6 +81,7 @@ impl fmt::Display for Failure {
             Self::Network => f.write_str("network error"),
             Self::Status(status, message) if message.is_empty() => write!(f, "HTTP {status}"),
             Self::Status(status, message) => write!(f, "HTTP {status}: {message}"),
+            Self::Redirected => f.write_str("sent on to another server"),
             Self::InvalidResponse => f.write_str("invalid response"),
         }
     }
@@ -103,13 +113,14 @@ fn is_unknown_model(message: &str) -> bool {
             .any(|words| message.contains(words))
 }
 
-/// The message in an error body, `{"error": {"message": "…"}}` or `{"error": "…"}`, shortened.
+/// The message in an error body, shortened: `{"error": {"message": "…"}}`, `{"error": "…"}` or,
+/// as vLLM has it, `{"message": "…"}`.
 fn service_message(body: &[u8]) -> String {
     let Ok(json) = serde_json::from_slice::<Value>(body) else {
         return String::new();
     };
     let error = &json["error"];
-    let message = error["message"].as_str().or(error.as_str()).unwrap_or_default();
+    let message = error["message"].as_str().or(error.as_str()).or(json["message"].as_str()).unwrap_or_default();
     message.trim().chars().take(MESSAGE_LIMIT).collect()
 }
 
@@ -150,7 +161,6 @@ mod tests {
         assert_eq!(reason(403, "<html>blocked by the firewall</html>"), None, "not the service's answer");
         assert_eq!(reason(400, r#"{"error":{"message":"Model Not Exist"}}"#), Some("model not found"));
         assert_eq!(reason(400, r#"{"error":{"message":"keyterms not supported for this model"}}"#), None);
-        assert_eq!(reason(404, ""), Some("model not found"));
         assert_eq!(
             reason(
                 404,
@@ -158,6 +168,28 @@ mod tests {
             ),
             Some("only providers that may train on it serve this model")
         );
+    }
+
+    #[test]
+    fn the_model_is_blamed_only_when_the_answer_names_it() {
+        let reason = |body| status(404, body).setup_reason();
+        for unknown_model in [
+            r#"{"error":{"message":"model \"qwen3\" not found, try pulling it first","type":"api_error"}}"#,
+            r#"{"error":{"message":"The model `x` does not exist","code":"model_not_found"}}"#,
+            r#"{"error":{"message":"No endpoints found for x/y.","code":404}}"#,
+            r#"{"object":"error","message":"The model `x` does not exist.","code":404}"#,
+        ] {
+            assert_eq!(reason(unknown_model), Some("model not found"), "{unknown_model}");
+        }
+        // as Ollama and llama.cpp answer a call without the /v1
+        for unknown_call in ["", "404 page not found", r#"{"error":{"message":"File Not Found","code":404}}"#] {
+            assert_eq!(reason(unknown_call), Some("no service at this address"), "{unknown_call}");
+        }
+    }
+
+    #[test]
+    fn a_way_to_another_server_is_for_the_user_to_fix() {
+        assert_eq!(status(308, "").reason(), "the address leads to another server");
     }
 
     #[test]

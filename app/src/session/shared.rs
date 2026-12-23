@@ -10,7 +10,9 @@ use tauri::AppHandle;
 use super::line::{Line, View};
 use super::message::Message;
 use super::take::Take;
+use super::unless_it_panics;
 use crate::events::{self, DictationState, Phase};
+use crate::stores::HistoryItem;
 use crate::{tray, windows};
 
 pub(super) struct Shared {
@@ -35,6 +37,15 @@ impl Shared {
 
     pub fn holds(&self, job: u64) -> bool {
         self.line().holds(job)
+    }
+
+    pub fn is_typing(&self, job: u64) -> bool {
+        self.line().is_typing(job)
+    }
+
+    /// See [`Line::find`].
+    pub fn find(&self, is_it: impl Fn(&Take) -> bool) -> Option<u64> {
+        self.line().find(is_it)
     }
 
     /// Changes how things stand, and shows it.
@@ -63,19 +74,22 @@ impl Shared {
     }
 
     /// Waits for `job`'s turn to type its text, after which it can no longer be cancelled; `None`
-    /// if it was cancelled before. Says whether another dictation was under way meanwhile.
-    pub fn begin_typing(self: &Arc<Self>, job: u64) -> Option<bool> {
+    /// if it was cancelled before. Says whether another dictation was under way meanwhile. `text`
+    /// is what History gets if the app quits before the job is done.
+    pub fn begin_typing(self: &Arc<Self>, job: u64, text: Option<HistoryItem>) -> Option<bool> {
         let mut line = self.wait_until(|line| line.is_first(job) || !line.holds(job));
         let overlaps = line.holds(job).then(|| line.overlaps(job));
-        line.set_phase(job, Phase::Inserting);
+        line.begin_typing(job, text);
         drop(line);
         self.show();
         overlaps
     }
 
-    /// See [`Line::unfinished`]. Shows nothing, so it can be called while the app quits.
-    pub fn unfinished(&self) -> Vec<Arc<Take>> {
-        self.line().unfinished()
+    /// See [`Line::unfinished`] and [`Line::texts_being_typed`]. Shows nothing, so it can be
+    /// called while the app quits.
+    pub fn unfinished(&self) -> (Vec<Arc<Take>>, Vec<HistoryItem>) {
+        let line = self.line();
+        (line.unfinished(), line.texts_being_typed())
     }
 
     /// Waits until `job` is done or cancelled.
@@ -91,8 +105,13 @@ impl Shared {
         self.line.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Tells the windows how things stand, if that is news.
+    /// Tells the windows how things stand, if that is news. An error on the way there must not take
+    /// a dictation with it.
     fn show(self: &Arc<Self>) {
+        unless_it_panics("showing how things stand", || self.show_news());
+    }
+
+    fn show_news(self: &Arc<Self>) {
         // Held to the end, so that the windows hear of two changes in the order they happened.
         let mut shown = self.shown.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let view = self.line().view();

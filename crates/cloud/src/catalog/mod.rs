@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 pub use family::Family;
 
-use crate::http;
 use crate::llm::Provider;
+use crate::{address, http};
 
 /// Lists are large (OpenRouter's is about 1 MB) but only read when Settings asks.
 const TIMEOUT: Duration = Duration::from_secs(15);
@@ -63,15 +63,14 @@ pub enum Kind {
 
 /// The language models of `provider` at `base_url`. Public lists are read without the key.
 pub fn language_models(provider: &Provider, base_url: &str, key: &str) -> Result<Catalog, String> {
-    let base_url = base_url.trim().trim_end_matches('/');
-    if !crate::llm::is_allowed(base_url) {
-        return Err("the address must start with https:// (http:// only on this network)".into());
-    }
+    let list = address::call(base_url, "models")
+        .filter(|_| address::is_allowed(base_url))
+        .ok_or("the address must start with https:// (http:// only on this network)")?;
     if provider.needs_key && !provider.public_list && key.trim().is_empty() {
         return Err(NO_KEY.into());
     }
     let key = if provider.public_list { "" } else { key };
-    read(&format!("{base_url}/models"), key, Kind::Language, provider.families)
+    read(list.as_str(), key, Kind::Language, provider.families)
 }
 
 /// OpenRouter's speech models, with which of them take word hints; both lists are public.
@@ -84,8 +83,8 @@ pub fn openrouter_speech_models() -> Result<Catalog, String> {
                 model.word_hints = Some(taking.contains(&model.id));
             }
         }
-        Ok(None) => log::info!("OpenRouter's speech parameters could not be read"),
-        Err(error) => log::info!("OpenRouter's speech parameters not read: {error}"),
+        // what it answered is in the log already
+        Ok(None) | Err(_) => log::info!("OpenRouter's speech parameters could not be read"),
     }
     Ok(catalog)
 }
@@ -99,7 +98,7 @@ pub fn openai_speech_models(key: &str) -> Result<Catalog, String> {
 }
 
 fn get(url: &str, key: &str) -> Result<Vec<u8>, String> {
-    let mut request = http::client().get(url).timeout(TIMEOUT);
+    let mut request = http::get(url).timeout(TIMEOUT);
     if !key.trim().is_empty() {
         request = request.bearer_auth(key.trim());
     }
@@ -113,4 +112,29 @@ fn read(url: &str, key: &str, kind: Kind, families: &'static [Family]) -> Result
     let body = get(url, key)?;
     let models = parse::models(&body, kind).ok_or("the service's model list could not be read")?;
     Ok(family::suggest(models, families))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::llm::provider;
+    use crate::test_server::Server;
+
+    #[test]
+    fn the_list_is_next_to_the_chat_call_whichever_of_them_was_entered() {
+        let server = Server::start(|_| "200 OK\r\n\r\n{\"data\": [{\"id\": \"qwen3:8b\"}]}".into());
+        let local = provider("local").unwrap();
+        for entered in ["/v1", "/v1/", "/v1/chat/completions"] {
+            let catalog = language_models(local, &format!("{}{entered}", server.url), "").unwrap();
+            assert_eq!(catalog.models[0].id, "qwen3:8b");
+        }
+        assert!(server.requests().iter().all(|request| request.starts_with("GET /v1/models ")));
+    }
+
+    #[test]
+    fn an_address_without_the_v1_is_said_to_be_wrong() {
+        let server = Server::start(|_| "404 Not Found\r\n\r\n404 page not found".into());
+        let list = language_models(provider("local").unwrap(), &server.url, "");
+        assert_eq!(list, Err("no service at this address".into()));
+    }
 }

@@ -39,7 +39,7 @@ impl OpenAiTranscriber {
         if is_openrouter_key(key) {
             return Err("this is an OpenRouter key: choose OpenRouter".into());
         }
-        let lookup = http::client().get(format!("{MODELS}/{}", self.model)).bearer_auth(key).timeout(CHECK_TIMEOUT);
+        let lookup = http::get(&format!("{MODELS}/{}", self.model)).bearer_auth(key).timeout(CHECK_TIMEOUT);
         http::send(lookup).map_err(|failure| failure.reason())?;
         Ok(format!("Key works. {} is available.", self.model))
     }
@@ -63,7 +63,7 @@ impl OpenAiTranscriber {
     }
 
     fn send(&self, api_key: &str, form: Form, limit: Duration) -> Result<String, Failure> {
-        let upload = http::client().post(Self::ENDPOINT).bearer_auth(api_key).multipart(form).timeout(limit);
+        let upload = http::post(Self::ENDPOINT).bearer_auth(api_key).multipart(form).timeout(limit);
         transcript(&http::send(upload)?)
     }
 }

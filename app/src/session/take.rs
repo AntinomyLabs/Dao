@@ -1,6 +1,10 @@
 //! One recording and what was read when it began: all that is needed to turn it into text, and
 //! to do so again after a failure or an undone cancel.
 
+use std::sync::OnceLock;
+
+use platform::focus::FocusTarget;
+use platform::insert;
 use speech::{Audio, Recorded};
 
 use super::capture::Capture;
@@ -18,12 +22,26 @@ pub struct Take {
     pub(super) capture: Capture,
     /// False when retried from History: the text is shown there, not typed anywhere.
     pub(super) is_typed: bool,
+    at_end: OnceLock<Option<FocusTarget>>,
 }
 
 impl Take {
     pub(super) fn new(recorded: Recorded, capture: Capture) -> Self {
         let Recorded { audio, has_gap } = recorded;
-        Self { id: uuid::Uuid::new_v4().to_string(), at: now_millis(), audio, has_gap, capture, is_typed: true }
+        let id = uuid::Uuid::new_v4().to_string();
+        Self { id, at: now_millis(), audio, has_gap, capture, is_typed: true, at_end: OnceLock::new() }
+    }
+
+    /// Where the user was when they finished speaking; they may go on elsewhere meanwhile. Noted
+    /// the first time this is called, so call it right then: brought back later, by Undo or Retry,
+    /// the recording still belongs there.
+    pub(super) fn at_end(&self) -> Option<&FocusTarget> {
+        self.at_end.get_or_init(|| insert::settled_focus().filter(|target| !target.is_own_app())).as_ref()
+    }
+
+    /// Its text is going to be typed, and would go over whatever is selected then.
+    pub(super) fn will_be_typed(&self) -> bool {
+        self.is_typed && !self.is_rewrite()
     }
 
     /// It says what to do with the text selected then.
@@ -40,7 +58,8 @@ impl Take {
     /// on screen then is gone, so only the dictionary helps.
     pub fn from_history(item: &HistoryItem, audio: Audio, settings: &Settings, dictionary: &[String]) -> Self {
         let capture = Capture::of_app(item.app.as_deref(), settings, dictionary);
-        Self { id: item.id.clone(), at: item.at, audio, has_gap: false, capture, is_typed: false }
+        let (id, at) = (item.id.clone(), item.at);
+        Self { id, at, audio, has_gap: false, capture, is_typed: false, at_end: OnceLock::new() }
     }
 }
 

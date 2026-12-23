@@ -65,6 +65,16 @@
       "minimumSystemVersion": "13.0",
       "infoPlist": "Info.plist",
       "entitlements": "Entitlements.plist"
+    },
+    "linux": {
+      "deb": {
+        "files": { "/usr/lib/udev/rules.d/70-dao-input.rules": "../crates/platform/linux/70-dao-input.rules" },
+        "postInstallScript": "../crates/platform/linux/after-install.sh"
+      },
+      "rpm": {
+        "files": { "/usr/lib/udev/rules.d/70-dao-input.rules": "../crates/platform/linux/70-dao-input.rules" },
+        "postInstallScript": "../crates/platform/linux/after-install.sh"
+      }
     }
   }
 }

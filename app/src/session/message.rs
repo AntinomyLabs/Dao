@@ -64,6 +64,9 @@ pub enum Step {
     NothingSelected,
     /// More text is selected than is rewritten at once.
     SelectionTooLong,
+    /// A rewrite was asked for while a dictation is still to be typed, which could go over the
+    /// selection.
+    StillTyping,
     /// The language model did not rewrite the selection, which is as it was.
     Rewrite,
     /// It saw nothing to change, or no way to do what was said.
@@ -89,6 +92,8 @@ pub enum Cause {
     NoModel,
     /// The note on online services was not read yet.
     Notice,
+    /// Nothing the app can talk to at the address typed in Settings.
+    Address,
     Timeout,
     Network,
     /// Something answered, but not the service: a Wi-Fi sign-in page, most likely.
@@ -158,6 +163,16 @@ impl Why {
         Self { cause: cause_of(detail), detail: detail.to_owned() }
     }
 
+    /// For the log: the cause, and the status a service answered with. Never its own words, which
+    /// may repeat what it was sent.
+    pub fn in_log(&self) -> String {
+        let status = self.detail.split_once("HTTP ").and_then(|(_, rest)| rest.get(..3));
+        match status.filter(|status| status.bytes().all(|byte| byte.is_ascii_digit())) {
+            Some(status) => format!("{:?}, HTTP {status}", self.cause),
+            None => format!("{:?}", self.cause),
+        }
+    }
+
     /// The user has to change something before trying again can help.
     pub fn needs_a_fix(&self) -> bool {
         use Cause::*;
@@ -191,6 +206,8 @@ fn cause_of(detail: &str) -> Cause {
         Cause::NotUsed
     } else if has(&["too long for this service"]) {
         Cause::TooLong
+    } else if has(&["the address ", "at this address"]) {
+        Cause::Address
     } else if has(&["invalid response"]) {
         Cause::BadAnswer
     } else if has(&["no model", "model not found", "has no model"]) {
@@ -218,6 +235,13 @@ mod tests {
         assert_eq!(cause("this is an OpenRouter key; Vercel AI Gateway needs its own"), Cause::OpenrouterKey);
         assert_eq!(cause("no API key"), Cause::NoKey);
         assert_eq!(cause("API key rejected"), Cause::KeyRejected);
+        for address in [
+            "no service at this address",
+            "the address leads to another server",
+            "the address must start with https:// (http:// only on this network)",
+        ] {
+            assert_eq!(cause(address), Cause::Address, "{address}");
+        }
         assert_eq!(cause("no credits left"), Cause::NoCredits);
         assert_eq!(cause("key spending limit reached"), Cause::SpendingLimit);
         assert_eq!(cause("key can't use this model"), Cause::ModelNotAllowed);
@@ -234,6 +258,16 @@ mod tests {
         assert_eq!(cause("invalid response"), Cause::BadAnswer);
         assert_eq!(cause("too long for this service (26 MB)"), Cause::TooLong);
         assert_eq!(cause("HTTP 503: overloaded"), Cause::Other);
+    }
+
+    #[test]
+    fn the_log_gets_no_words_of_a_service() {
+        let in_log = |detail| Why::of(detail).in_log();
+        assert_eq!(in_log("HTTP 400: cannot transcribe “my secret”"), "Other, HTTP 400");
+        assert_eq!(in_log("HTTP 503"), "Other, HTTP 503");
+        assert_eq!(in_log("HTTP 错误：我的秘密"), "Other");
+        assert_eq!(in_log("timed out"), "Timeout");
+        assert_eq!(in_log("the engine failed at “my secret”"), "Other");
     }
 
     #[test]

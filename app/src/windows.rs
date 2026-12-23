@@ -18,6 +18,14 @@ const CAPSULE_BOTTOM_GAP: f64 = 28.0;
 /// As in tauri.conf.json.
 const CAPSULE_SIZE: (f64, f64) = (380.0, 56.0);
 
+/// The capsule stays above other windows, at the bottom centre and without taking the focus, none of
+/// which Wayland lets an app ask for. Its X11 side does (XWayland). Without that, or where the user
+/// chose with `GDK_BACKEND`, it is as before. Call it before the first window.
+#[cfg(target_os = "linux")]
+pub fn prefer_x11() {
+    gtk::gdk::set_allowed_backends("x11,*");
+}
+
 pub fn setup(app: &AppHandle) {
     make_capsule_a_panel(app);
 }
@@ -71,6 +79,8 @@ pub fn show_capsule(app: &AppHandle) {
                 return;
             }
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = app;
         let _ = capsule.show();
     });
 }
@@ -105,8 +115,8 @@ fn on_main_thread(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'stati
 fn capsule_position(app: &AppHandle, capsule: &WebviewWindow) -> Option<Position> {
     let pointer = app.cursor_position().ok()?;
     let primary = capsule.primary_monitor().ok().flatten();
-    // macOS looks a monitor up in points, but gives the pointer in pixels of the primary one.
-    let unit = if cfg!(target_os = "macos") { primary.as_ref().map_or(1.0, Monitor::scale_factor) } else { 1.0 };
+    // macOS and Linux look a monitor up in points, but give the pointer in pixels of the primary one.
+    let unit = if cfg!(windows) { 1.0 } else { primary.as_ref().map_or(1.0, Monitor::scale_factor) };
     let monitor = app.monitor_from_point(pointer.x / unit, pointer.y / unit).ok().flatten().or(primary)?;
     let area = monitor.work_area();
     let scale = monitor.scale_factor();

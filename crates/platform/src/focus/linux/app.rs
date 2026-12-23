@@ -2,6 +2,7 @@
 //! recorded, else the process name.
 
 use std::fs;
+use std::path::Path;
 
 /// (id, name) of process `pid`; `name` is what the app calls itself on the accessibility bus.
 pub(super) fn names(pid: Option<u32>, accessible_name: Option<String>) -> (String, Option<String>) {
@@ -17,7 +18,17 @@ fn desktop_id(pid: u32) -> Option<String> {
 
 fn process_name(pid: u32) -> Option<String> {
     let name = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    Some(name.trim().to_owned()).filter(|name| !name.is_empty())
+    let program = fs::read_link(format!("/proc/{pid}/exe")).ok();
+    Some(whole_name(name.trim(), program.as_deref())).filter(|name| !name.is_empty())
+}
+
+/// The kernel cuts a process's `name` after 15 bytes. The file it runs has all of it, but is the
+/// interpreter for a script, so it counts only where it goes on from what there is.
+fn whole_name(name: &str, program: Option<&Path>) -> String {
+    let file = program.and_then(Path::file_name).map(|file| file.to_string_lossy()).unwrap_or_default();
+    // said of a program that was updated while it runs
+    let file = file.strip_suffix(" (deleted)").unwrap_or(&file);
+    if name.len() == 15 && file.starts_with(name) { file.to_owned() } else { name.to_owned() }
 }
 
 /// The desktop id in process `pid`'s NUL-separated environment block. GLib launchers record
@@ -56,6 +67,16 @@ mod tests {
     #[test]
     fn a_child_of_the_launched_process_does_not_inherit_its_id() {
         assert_eq!(desktop_id_in(LAUNCHED, 43), None);
+    }
+
+    #[test]
+    fn a_name_the_kernel_cut_is_made_whole() {
+        let whole = |name, program: &str| whole_name(name, Some(Path::new(program)));
+        assert_eq!(whole("gnome-terminal-", "/usr/libexec/gnome-terminal-server"), "gnome-terminal-server");
+        assert_eq!(whole("gnome-terminal-", "/usr/libexec/gnome-terminal-server (deleted)"), "gnome-terminal-server");
+        assert_eq!(whole("terminator", "/usr/bin/python3.13"), "terminator", "a script");
+        assert_eq!(whole("kitty", "/usr/bin/kitty-wrapped"), "kitty", "not cut");
+        assert_eq!(whole_name("gnome-terminal-", None), "gnome-terminal-");
     }
 
     #[test]

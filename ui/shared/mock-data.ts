@@ -2,8 +2,17 @@
 
 import type { AppInfo, HistoryItem, LlmService, LocalModel, Permissions, Settings, Suggestion, Term } from './api';
 
-const platform: AppInfo['platform'] = /Mac/.test(navigator.platform) ? 'macos' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
-export const appInfo: AppInfo = { version: '0.1.0', platform, appleSpeech: platform === 'macos' , damaged: []};
+const platform: AppInfo['platform'] = location.search.includes('linux') ? 'linux' : /Mac/.test(navigator.platform) ? 'macos' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
+export const appInfo: AppInfo = {
+  version: '0.1.0',
+  platform,
+  appleSpeech: platform === 'macos',
+  permissionCommand:
+    platform === 'linux'
+      ? `printf '%s\\n' 'KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"' 'SUBSYSTEM=="input", KERNEL=="event*", TAG+="uaccess"' | sudo tee /etc/udev/rules.d/70-dao-input.rules && sudo udevadm control --reload && sudo udevadm trigger`
+      : null,
+  damaged: [],
+};
 
 /**
  * A new user: nothing goes online. `?legacy` gives settings saved before the note on online
@@ -47,7 +56,9 @@ export const settings: Settings = {
 export const permissions: Permissions =
   platform === 'macos'
     ? { microphone: 'granted', accessibility: 'notDetermined', inputMonitoring: 'notNeeded' }
-    : { microphone: 'notNeeded', accessibility: 'notNeeded', inputMonitoring: 'notNeeded' };
+    : platform === 'linux'
+      ? { microphone: 'notNeeded', accessibility: 'denied', inputMonitoring: 'denied' }
+      : { microphone: 'granted', accessibility: 'notNeeded', inputMonitoring: 'notNeeded' };
 
 export const devices = ['MacBook Pro Microphone', 'AirPods Pro', 'Shure MV7+'];
 
@@ -59,6 +70,7 @@ export const models: LocalModel[] = [
     languages: '中文 · English · 日本語 · 한국어 · 粵語',
     sizeMb: 253,
     installed: true,
+    downloading: false,
     note: "Fastest, small, very good with mixed Chinese and English. Check the model's license before commercial use.",
   },
   {
@@ -67,7 +79,26 @@ export const models: LocalModel[] = [
     languages: '30 languages · 22 Chinese dialects',
     sizeMb: 645,
     installed: false,
+    downloading: false,
     note: 'More accurate on long or difficult speech, slower. Apache-2.0.',
+  },
+  {
+    id: 'qwen3-asr-1.7b',
+    name: 'Qwen3-ASR 1.7B',
+    languages: '30 languages · 22 Chinese dialects',
+    sizeMb: 1518,
+    installed: false,
+    downloading: false,
+    note: 'More accurate than 0.6B, but over twice the size, slower, and takes more memory. Apache-2.0.',
+  },
+  {
+    id: 'moss-transcribe-diarize-0.9b',
+    name: 'MOSS-Transcribe-Diarize 0.9B',
+    languages: '中文 · English',
+    sizeMb: 701,
+    installed: false,
+    downloading: false,
+    note: 'Made for long recordings with several speakers; only the words are kept, not who said them. Apache-2.0.',
   },
   {
     id: 'whisper-large-v3-turbo',
@@ -75,6 +106,7 @@ export const models: LocalModel[] = [
     languages: '99 languages',
     sizeMb: 620,
     installed: false,
+    downloading: false,
     note: 'For languages the others lack. MIT.',
   },
 ];

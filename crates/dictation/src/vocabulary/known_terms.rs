@@ -58,6 +58,41 @@ pub(super) fn key(value: &str) -> String {
         .collect()
 }
 
+/// Names made of two ordinary words, which recognizers write apart although nobody means the two
+/// words. "One drive" and "linked in" are left out, since people do say those.
+const SPLIT_NAMES: &[&str] = &[
+    "bitbucket",
+    "chatgpt",
+    "clickhouse",
+    "cloudflare",
+    "deepmind",
+    "deepseek",
+    "dropbox",
+    "fastapi",
+    "github",
+    "gitlab",
+    "homebrew",
+    "javascript",
+    "langchain",
+    "macbook",
+    "mongodb",
+    "openai",
+    "openrouter",
+    "powerpoint",
+    "swiftui",
+    "tensorflow",
+    "typescript",
+    "webassembly",
+    "websocket",
+    "whatsapp",
+    "wordpress",
+    "youtube",
+];
+
+pub(super) fn is_split_name(key: &str) -> bool {
+    SPLIT_NAMES.contains(&key)
+}
+
 /// Casing an ordinary word would not have, as in "TypeScript", "GitHub", "SQL" or "iOS".
 pub(super) fn has_distinctive_casing(value: &str) -> bool {
     let mut letters = value.chars().filter(char::is_ascii_alphabetic).peekable();

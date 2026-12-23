@@ -4,22 +4,28 @@
 import type { Settings } from '../../shared/api';
 import { llmService } from './llmServices';
 
-/** This computer or the local network, as cloud::llm::is_on_this_network decides. */
-export function isOnThisNetwork(url: string): boolean {
-  let host: string;
+/** This computer or the local network, as is_on_this_network in crates/cloud/src/address.rs decides. */
+export function isOnThisNetwork(address: string): boolean {
+  let url: URL;
   try {
-    host = new URL(url.trim()).hostname.replace(/^\[|\]$/g, '');
+    url = new URL(address.trim());
   } catch {
     return false;
   }
-  if (host === 'localhost' || host.endsWith('.local')) return true;
+  // "localhost:11434" without http:// reads as an address of the kind "localhost:"
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+  const host = url.hostname.replace(/^\[|\]$/g, '');
   // URL writes every IPv4 address as four numbers
   if (/^[\d.]+$/.test(host)) {
     const [a, b] = host.split('.').map(Number);
-    return a === 127 || a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31) || (a === 169 && b === 254);
+    const isPrivate = a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
+    const isTailscale = a === 100 && b >= 64 && b <= 127;
+    return host === '0.0.0.0' || a === 127 || (a === 169 && b === 254) || isPrivate || isTailscale;
   }
-  // IPv6: loopback and unique local addresses (fc00::/7)
-  return host === '::1' || /^f[cd][\da-f]{2}:/i.test(host);
+  // IPv6: this computer, unique local (fc00::/7) and link-local (fe80::/10) addresses
+  if (host.includes(':')) return host === '::1' || host === '::' || /^(f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(host);
+  // no site on the internet has a name without a dot
+  return !host.includes('.') || host.endsWith('.local');
 }
 
 const recognitionOnline = (s: Settings) => s.recognition === 'openai' || s.recognition === 'openrouter';

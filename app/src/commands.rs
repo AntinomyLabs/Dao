@@ -3,7 +3,6 @@
 //! windows never freeze.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -112,8 +111,8 @@ fn key_status(settings: &Settings) -> HashMap<KeyName, KeyStatus> {
 
 #[tauri::command]
 pub async fn set_key(app: AppHandle, name: KeyName, value: String) -> Result<()> {
-    let provider = app.state::<AppState>().settings().llm_provider;
-    blocking(move || keys::set(name, &provider, &value)).await
+    let settings = app.state::<AppState>().settings();
+    blocking(move || keys::set(name, settings.llm_server(), &value)).await
 }
 
 #[tauri::command]
@@ -122,28 +121,20 @@ pub async fn check_language_model(app: AppHandle) -> CheckResult {
     blocking(move || crate::checks::language_model(&settings)).await.into()
 }
 
-/// Waits up to this long for the user to press the hotkey they want.
-const RECORD_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
 /// Listens for the next hotkey the user presses and returns it as the settings write it, or
-/// `None` when they pressed Escape or nothing, or `stop_recording_hotkey` was called. Refuses one
-/// that would get in the way of typing with the reason's name (see `platform::hotkey::Unusable`),
-/// and "permission" when keys cannot be heard yet. Does not save it.
+/// `None` when they pressed Escape or nothing, `stop_recording_hotkey` was called, or another call
+/// of this took its place. Refuses one that would get in the way of typing with the reason's name
+/// (see `platform::hotkey::Unusable`), and "permission" when keys cannot be heard yet. Does not
+/// save it.
 #[tauri::command]
 pub async fn record_hotkey(app: AppHandle) -> Result<Option<String>> {
-    // the current hotkey must not start a dictation while the new one is pressed
-    app.state::<AppState>().set_hotkey_listener(None);
-    RECORDING_HOTKEY.store(true, Ordering::Relaxed);
-    let recorded = blocking(|| {
-        let recorded = platform::hotkey::record(RECORD_TIMEOUT, || RECORDING_HOTKEY.load(Ordering::Relaxed));
-        recorded.map_err(|error| match error {
+    let recorded = blocking(move || {
+        hotkey::record(&app).map_err(|error| match error {
             platform::PlatformError::PermissionMissing(_) => "permission".into(),
             error => error.to_string(),
         })
-    })
-    .await;
-    let _ = hotkey::start(&app); // if it cannot, the answer above says why
-    match recorded? {
+    });
+    match recorded.await? {
         Some(hotkey) => hotkey.check().map(|()| Some(hotkey.to_string())).map_err(|why| why.to_string()),
         None => Ok(None),
     }
@@ -152,10 +143,8 @@ pub async fn record_hotkey(app: AppHandle) -> Result<Option<String>> {
 /// The user went elsewhere: the next keys they press are not meant for the setting.
 #[tauri::command]
 pub fn stop_recording_hotkey() {
-    RECORDING_HOTKEY.store(false, Ordering::Relaxed);
+    hotkey::stop_recording();
 }
-
-static RECORDING_HOTKEY: AtomicBool = AtomicBool::new(false);
 
 /// The built-in cleanup prompt, to show and to go back to.
 #[tauri::command]
@@ -179,10 +168,6 @@ pub fn get_permissions() -> crate::permissions::Permissions {
 #[tauri::command]
 pub fn request_permission(app: AppHandle, kind: PermissionKind) {
     platform::permissions::request(kind);
-    // Where the system has nothing to ask with (Linux device access), say how to do it.
-    if let Some(hint) = platform::permissions::hint(kind) {
-        crate::events::error(&app, None, hint);
-    }
     // The answer comes later, often from System Settings: the watch reports it and starts the hotkey.
     crate::permissions::watch(&app);
 }
@@ -195,13 +180,13 @@ pub fn get_history(state: State<'_, AppState>) -> Vec<HistoryItem> {
 }
 
 #[tauri::command]
-pub fn delete_history_item(state: State<'_, AppState>, id: String) {
-    state.history().remove(&id);
+pub fn delete_history_item(state: State<'_, AppState>, id: String) -> Result<()> {
+    state.history().remove(&id).map_err(|error| error.to_string())
 }
 
 #[tauri::command]
-pub fn clear_history(state: State<'_, AppState>) {
-    state.history().clear();
+pub fn clear_history(state: State<'_, AppState>) -> Result<()> {
+    state.history().clear().map_err(|error| error.to_string())
 }
 
 /// Recognizes a failed dictation again. Answers when it is done, however it went; the item
@@ -295,6 +280,8 @@ pub struct AppInfo {
     platform: &'static str,
     /// The system's own recognizer is there (macOS 26 and later).
     apple_speech: bool,
+    /// What to run in a terminal where the system has nothing to ask for permissions with (Linux).
+    permission_command: Option<String>,
     /// Files that could not be read at launch and were set aside.
     damaged: Vec<String>,
 }
@@ -312,6 +299,7 @@ pub fn get_app_info(app: AppHandle) -> AppInfo {
         version: app.package_info().version.to_string(),
         platform,
         apple_speech: speech::apple::available(),
+        permission_command: platform::permissions::command(),
         damaged: crate::files::damaged(),
     }
 }

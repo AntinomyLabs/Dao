@@ -6,11 +6,12 @@ mod text;
 pub(crate) mod uia;
 mod window;
 
+use uiautomation::UIElement;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 use super::{FocusTarget, FocusedText, Reach, Selected, WindowRead};
 use crate::com::ensure_mta;
-use uia::{Element, cache_request, facts, with_automation};
+use uia::{Element, cache_request, with_automation};
 
 /// The foreground window and the focused element in it.
 #[derive(Clone)]
@@ -18,6 +19,20 @@ pub(crate) struct Handle {
     /// The top-level window (an HWND), to bring it back to the front.
     pub window: isize,
     pub element: Option<Element>,
+}
+
+/// Where neither is known, the window has to do.
+pub(super) fn is_same_element(one: &Handle, other: &Handle) -> bool {
+    if one.window != other.window {
+        return false;
+    }
+    match (&one.element, &other.element) {
+        (Some(one), Some(other)) => {
+            with_automation(|automation| automation.compare_elements(&one.0, &other.0).ok()).unwrap_or(false)
+        }
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 pub(super) fn focused_target() -> Option<FocusTarget> {
@@ -34,15 +49,17 @@ pub(super) fn focused_target() -> Option<FocusTarget> {
         let request = cache_request(automation, false)?;
         automation.get_focused_element_build_cache(&request).ok()
     });
-    // Store apps run inside ApplicationFrameHost; the focused element knows the real process.
-    let pid = element
-        .as_ref()
-        .and_then(|element| element.get_cached_process_id().ok())
-        .and_then(|pid| u32::try_from(pid).ok())
-        .filter(|&pid| pid != 0)
-        .unwrap_or(window_pid);
-    let editable = element.as_ref().is_some_and(|element| uia::is_editable(&facts(element)));
-    let (app_id, app_name) = app::names(pid);
+    let mut pid = window_pid;
+    let (mut app_id, mut app_name) = app::names(pid);
+    // The windows of Store apps belong to this one; the focused element knows the real process.
+    // Not asked otherwise: web content runs in a process of its own, also 道's.
+    if app_id.eq_ignore_ascii_case(STORE_APPS_FRAME)
+        && let Some(content) = element.as_ref().and_then(process_of)
+    {
+        pid = content;
+        (app_id, app_name) = app::names(pid);
+    }
+    let editable = element.as_ref().is_some_and(uia::takes_text);
     Some(FocusTarget {
         app_id,
         app_name,
@@ -50,6 +67,13 @@ pub(super) fn focused_target() -> Option<FocusTarget> {
         editable,
         handle: Handle { window: window.0 as isize, element: element.map(Element) },
     })
+}
+
+const STORE_APPS_FRAME: &str = "ApplicationFrameHost.exe";
+
+/// The process that draws `element`, fetched with [`cache_request`].
+fn process_of(element: &UIElement) -> Option<u32> {
+    element.get_cached_process_id().ok().and_then(|pid| u32::try_from(pid).ok()).filter(|&pid| pid != 0)
 }
 
 pub(super) fn snapshot(target: &FocusTarget) -> FocusedText {
@@ -85,7 +109,7 @@ pub(super) fn is_editable(target: &FocusTarget) -> bool {
     with_automation(|automation| {
         let request = cache_request(automation, false)?;
         let fresh = element.0.build_updated_cache(&request).ok()?;
-        Some(uia::is_editable(&facts(&fresh)))
+        Some(uia::takes_text(&fresh))
     })
     .unwrap_or(false)
 }

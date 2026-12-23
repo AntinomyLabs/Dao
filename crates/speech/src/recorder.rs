@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -9,6 +9,7 @@ use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::level::meter_level;
+use crate::mix::Mixer;
 use crate::{Audio, devices, resample};
 
 /// How often the level meter is updated: about 30 times a second.
@@ -22,6 +23,8 @@ const RING_SECONDS: usize = 2;
 const RESERVED_SECONDS: usize = 30;
 /// After the microphone went away: how often to try for another.
 const REOPEN_EVERY: Duration = Duration::from_millis(300);
+/// A microphone that has not opened by then will not: some Bluetooth ones take two or three seconds.
+const OPEN_WAIT: Duration = Duration::from_secs(10);
 /// Without one for longer than this, words are missing and the user should know.
 const NOTICEABLE_GAP: Duration = Duration::from_secs(1);
 
@@ -74,10 +77,13 @@ impl Recorder {
             .name("recorder".into())
             .spawn(move || record(device.as_deref(), &ready, &stop_rx, on_level))
             .map_err(|error| RecordError::Device(error.to_string()))?;
-        match ready_rx.recv() {
+        // Without a limit, a sound system that hangs would take the hotkey with it. The thread left
+        // behind ends as soon as it finds that nobody is there to stop it.
+        match ready_rx.recv_timeout(OPEN_WAIT) {
             Ok(Ok(())) => Ok(Self { stop, thread }),
             Ok(Err(error)) => Err(error),
-            Err(_) => Err(RecordError::Device("the recording thread stopped".into())),
+            Err(RecvTimeoutError::Timeout) => Err(RecordError::Device("it did not answer".into())),
+            Err(RecvTimeoutError::Disconnected) => Err(RecordError::Device("the recording thread stopped".into())),
         }
     }
 
@@ -149,6 +155,7 @@ fn record(
             continue;
         };
         microphone.drain();
+        microphone.report_trouble();
         if last_level.elapsed() >= LEVEL_INTERVAL {
             on_level(microphone.level());
             last_level = Instant::now();
@@ -164,20 +171,36 @@ struct Microphone {
     samples: Vec<f32>,
     /// How many of them the level was read from already.
     metered: usize,
-    /// Set by the system's audio thread when the device is unplugged or changes its format.
-    gone: Arc<AtomicBool>,
+    signs: Arc<Signs>,
+}
+
+/// What the system's audio thread has to say. It only leaves a sign: writing the log there would
+/// hold up the sound.
+#[derive(Default)]
+struct Signs {
+    /// The device was unplugged or changed its format.
+    gone: AtomicBool,
+    /// How often something else went wrong, mostly the system being late with the sound.
+    troubles: AtomicUsize,
 }
 
 impl Microphone {
     fn open(device: Option<&str>) -> Result<Self, RecordError> {
-        let gone = Arc::new(AtomicBool::new(false));
-        let (stream, consumer, rate) = open(device, &gone)?;
+        let signs = Arc::new(Signs::default());
+        let (stream, consumer, rate) = open(device, &signs)?;
         let samples = Vec::with_capacity(rate as usize * RESERVED_SECONDS);
-        Ok(Self { stream, consumer, rate, samples, metered: 0, gone })
+        Ok(Self { stream, consumer, rate, samples, metered: 0, signs })
     }
 
     fn is_gone(&self) -> bool {
-        self.gone.load(Ordering::Relaxed)
+        self.signs.gone.load(Ordering::Relaxed)
+    }
+
+    fn report_trouble(&self) {
+        let troubles = self.signs.troubles.swap(0, Ordering::Relaxed);
+        if troubles > 0 {
+            log::warn!("the microphone reported {troubles} problems");
+        }
     }
 
     fn drain(&mut self) {
@@ -210,7 +233,7 @@ fn drain(consumer: &mut Consumer<f32>, samples: &mut Vec<f32>) {
     chunk.commit_all();
 }
 
-fn open(device: Option<&str>, gone: &Arc<AtomicBool>) -> Result<(cpal::Stream, Consumer<f32>, u32), RecordError> {
+fn open(device: Option<&str>, signs: &Arc<Signs>) -> Result<(cpal::Stream, Consumer<f32>, u32), RecordError> {
     let device = devices::find_input(device).ok_or(RecordError::NoDevice)?;
     let supported = device.default_input_config().map_err(device_error)?;
     let rate = supported.sample_rate();
@@ -218,10 +241,10 @@ fn open(device: Option<&str>, gone: &Arc<AtomicBool>) -> Result<(cpal::Stream, C
     let config = supported.config();
     let (producer, consumer) = RingBuffer::new(rate as usize * RING_SECONDS);
     let stream = match supported.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, &config, channels, producer, gone),
-        SampleFormat::I16 => build::<i16>(&device, &config, channels, producer, gone),
-        SampleFormat::I32 => build::<i32>(&device, &config, channels, producer, gone),
-        SampleFormat::U16 => build::<u16>(&device, &config, channels, producer, gone),
+        SampleFormat::F32 => build::<f32>(&device, &config, channels, producer, signs),
+        SampleFormat::I16 => build::<i16>(&device, &config, channels, producer, signs),
+        SampleFormat::I32 => build::<i32>(&device, &config, channels, producer, signs),
+        SampleFormat::U16 => build::<u16>(&device, &config, channels, producer, signs),
         other => {
             return Err(RecordError::Device(format!("unsupported sample format {other}")));
         }
@@ -237,28 +260,29 @@ fn build<T>(
     config: &cpal::StreamConfig,
     channels: usize,
     mut producer: Producer<f32>,
-    gone: &Arc<AtomicBool>,
+    signs: &Arc<Signs>,
 ) -> Result<cpal::Stream, RecordError>
 where
     T: SizedSample,
     f32: FromSample<T>,
 {
-    let scale = 1.0 / channels as f32;
-    let gone = Arc::clone(gone);
+    let mut mixer = Mixer::new(channels);
+    let signs = Arc::clone(signs);
     device
         .build_input_stream(
             *config,
             move |data: &[T], _: &_| {
                 for frame in data.chunks_exact(channels) {
-                    let mono = frame.iter().map(|&s| f32::from_sample_(s)).sum::<f32>() * scale;
+                    let mono = mixer.mono(frame.iter().map(|&s| f32::from_sample_(s)));
                     // Full only if the drain thread stalled; dropping a sample beats blocking audio.
                     let _ = producer.push(mono);
                 }
             },
             move |error| {
-                log::warn!("microphone: {error}");
                 if matches!(error.kind(), ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated) {
-                    gone.store(true, Ordering::Relaxed);
+                    signs.gone.store(true, Ordering::Relaxed);
+                } else {
+                    signs.troubles.fetch_add(1, Ordering::Relaxed);
                 }
             },
             None,

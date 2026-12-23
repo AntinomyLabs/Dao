@@ -56,9 +56,10 @@
   cursor: pointer;
   transition: background-color var(--fast), color var(--fast), transform 120ms var(--ease);
 }
-.icon-btn:hover { background: var(--tint-2); color: var(--text); }
-.icon-btn:active { transform: scale(0.94); }
-.icon-btn.danger:hover { background: rgba(230, 127, 127, 0.14); color: var(--bad); }
+.icon-btn:hover:not(:disabled) { background: var(--tint-2); color: var(--text); }
+.icon-btn:active:not(:disabled) { transform: scale(0.94); }
+.icon-btn:disabled { opacity: 0.4; cursor: default; }
+.icon-btn.danger:hover:not(:disabled) { background: rgba(230, 127, 127, 0.14); color: var(--bad); }
 .icon-btn[data-done] { color: var(--ok); }
 
 /* ---------- switch: the knob springs across, the track tint fades ---------- */

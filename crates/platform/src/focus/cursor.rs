@@ -25,29 +25,31 @@ pub(crate) fn ranges_around(
 mod tests {
     use super::*;
 
+    const REACH: Reach = Reach { before: 400, after: 120 };
+
     #[test]
     fn takes_the_limits_on_each_side() {
-        let (before, after) = ranges_around(1_000..1_005, Some(5_000), super::super::CURSOR_CONTEXT);
+        let (before, after) = ranges_around(1_000..1_005, Some(5_000), REACH);
         assert_eq!(before, 600..1_000);
         assert_eq!(after, 1_005..1_125);
     }
 
     #[test]
     fn stops_at_both_ends_of_the_field() {
-        let (before, after) = ranges_around(10..10, Some(30), super::super::CURSOR_CONTEXT);
+        let (before, after) = ranges_around(10..10, Some(30), REACH);
         assert_eq!(before, 0..10);
         assert_eq!(after, 10..30);
     }
 
     #[test]
     fn reads_nothing_after_without_a_length() {
-        let (_, after) = ranges_around(10..12, None, super::super::CURSOR_CONTEXT);
+        let (_, after) = ranges_around(10..12, None, REACH);
         assert!(after.is_empty());
     }
 
     #[test]
     fn a_length_shorter_than_the_selection_gives_nothing_after() {
-        let (_, after) = ranges_around(10..12, Some(5), super::super::CURSOR_CONTEXT);
+        let (_, after) = ranges_around(10..12, Some(5), REACH);
         assert!(after.is_empty());
     }
 }

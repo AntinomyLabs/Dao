@@ -156,3 +156,42 @@ fn misheard_names_on_screen_are_still_fixed() {
     assert_eq!(fixed("用 postgrasql 和 qdrent 存"), "用 PostgreSQL 和 Qdrant 存");
     assert_eq!(fixed("写 type script，走 openrouter"), "写 TypeScript，走 OpenRouter");
 }
+
+#[test]
+fn two_ordinary_words_are_not_an_identifier_on_screen() {
+    let known = knows(&["update", "the", "user", "profile", "page", "set", "up", "type", "script", "git", "hub"]);
+    let screen = &["UserProfile", "Setup", "TypeScript", "GitHub"];
+    let corrected = |text: &str| correct(text, &[], screen, &known).text;
+    assert_eq!(corrected("update the user profile page"), "update the user profile page");
+    assert_eq!(corrected("set up the page"), "set up the page");
+    // Names everybody knows are still put together,
+    assert_eq!(corrected("the type script page on git hub"), "the TypeScript page on GitHub");
+    // and so is one with a piece that is no word, or that the user has in their dictionary.
+    assert_eq!(correct("the user profyle page", &[], &["UserProfyle"], &known).text, "the UserProfyle page");
+    assert_eq!(correct("the user profile page", &["UserProfile"], &[], &known).text, "the UserProfile page");
+}
+
+#[test]
+fn a_dictionary_term_does_not_overwrite_a_correct_word() {
+    let known = knows(&["does", "it", "work", "let", "us", "know", "who", "the", "api", "sql", "docks"]);
+    let dictionary = &["Doe", "US", "WHO", "IT", "API", "SQL", "Chen", "Docker"];
+    let corrected = |text: &str| correct(text, dictionary, &[], &known).text;
+    assert_eq!(corrected("does it work, let us know who"), "does it work, let us know who");
+    assert_eq!(corrected("It does, Us too"), "It does, Us too");
+    assert_eq!(corrected("ask Cheng and Chan and Chens"), "ask Cheng and Chan and Chens");
+    // Its casing still counts, also where a spell checker knows the word ("api").
+    assert_eq!(corrected("the doe and the US and chen"), "the Doe and the US and Chen");
+    assert_eq!(corrected("the api with sql, two dockers"), "the API with SQL, two Dockers");
+    // A long name nearly right is still that name.
+    assert_eq!(corrected("ask Dockar"), "ask Docker");
+}
+
+#[test]
+fn without_a_spell_checker_ordinary_words_keep_their_casing() {
+    let screen = &["Open", "File", "Edit", "This", "UserProfile", "TypeScript", "Redis"];
+    let corrected = |text: &str| correct(text, &["Slack"], screen, |_| false).text;
+    assert_eq!(corrected("open the file and edit this"), "open the file and edit this");
+    assert_eq!(corrected("update the user profile page"), "update the user profile page");
+    // What can only be a name is still fixed.
+    assert_eq!(corrected("type script and typescript, slack, redisk"), "TypeScript and TypeScript, Slack, Redis");
+}

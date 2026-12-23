@@ -11,6 +11,16 @@ pub(super) fn audible_output() -> Option<Output> {
     (pactl(&["get-sink-mute", &sink])? == "Mute: no").then_some(sink)
 }
 
+/// The same in every run.
+pub(super) fn name(sink: &Output) -> Option<String> {
+    Some(sink.clone())
+}
+
+/// The sink of this name, if it is muted.
+pub(super) fn muted_output(name: &str) -> Option<Output> {
+    (pactl(&["get-sink-mute", name])? == "Mute: yes").then(|| name.to_owned())
+}
+
 pub(super) fn set_muted(sink: &Output, muted: bool) -> bool {
     pactl(&["set-sink-mute", sink, if muted { "1" } else { "0" }]).is_some()
 }

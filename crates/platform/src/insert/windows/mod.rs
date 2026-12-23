@@ -1,13 +1,14 @@
 //! Windows: the Win32 clipboard, Ctrl+V through SendInput, and the foreground window.
 //! Windows input methods take Ctrl+V as a shortcut, so no input switch is needed.
 
+mod administrator;
 mod clipboard;
 
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput, VIRTUAL_KEY, VK_CONTROL,
-    VK_V,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBD_EVENT_FLAGS, KEYBDINPUT, KEYEVENTF_KEYUP, SendInput,
+    VIRTUAL_KEY, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow};
 
@@ -65,17 +66,29 @@ pub(super) fn copy_selection() -> Option<String> {
     None
 }
 
+/// Shift, Ctrl, Alt or a Windows key is down.
+pub(super) fn is_modifier_held() -> bool {
+    // SAFETY: a plain call; the sign says whether the key is down now.
+    let is_down = |key: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0;
+    [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN].into_iter().any(is_down)
+}
+
+/// Windows drops the keys that an ordinary app sends to one that runs as administrator, and does
+/// not say so.
+pub(super) fn may_lose_keys(target: &FocusTarget) -> bool {
+    let mut pid = 0;
+    // SAFETY: a plain call with a window handle; `pid` is a valid place for the result.
+    unsafe { GetWindowThreadProcessId(HWND(target.handle.window as *mut _), Some(&mut pid)) };
+    !administrator::is_one(std::process::id()) && administrator::is_one(pid)
+}
+
 /// Sends Ctrl+V to the window in front. Virtual key V means "the key that types v" in every
 /// layout, so this stays Paste on any keyboard.
 pub(super) fn press_paste(_target: &FocusTarget) -> Result<(), String> {
     let inputs = [key(VK_CONTROL, false), key(VK_V, false), key(VK_V, true), key(VK_CONTROL, true)];
     // SAFETY: `inputs` is a valid array of keyboard INPUTs and the size is that of one INPUT.
     let sent = unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
-    if sent as usize == inputs.len() {
-        Ok(())
-    } else {
-        Err("Windows blocked the paste keys (the app may run as administrator)".into())
-    }
+    if sent as usize == inputs.len() { Ok(()) } else { Err("Windows blocked the paste keys".into()) }
 }
 
 fn key(key: VIRTUAL_KEY, up: bool) -> INPUT {

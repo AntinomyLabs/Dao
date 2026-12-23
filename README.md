@@ -31,9 +31,9 @@ Where only plain letters fit, the name is written Dao.
 ## Features
 
 **Recognition on your computer or online.** On-device models (SenseVoice Small, Qwen3-ASR 0.6B
-or Whisper Large v3 Turbo, downloaded from Settings), Apple's own recognizer on macOS, or an
-online service: OpenRouter or OpenAI. Online models get the names and terms on your screen as
-hints, so they spell them right.
+or 1.7B, MOSS-Transcribe-Diarize or Whisper Large v3 Turbo, downloaded from Settings), Apple's
+own recognizer on macOS, or an online service: OpenRouter or OpenAI. Online models get the names
+and terms on your screen as hints, so they spell them right.
 
 **Cleanup, if you want it.** A language model removes fillers, stutters and false starts and
 fixes punctuation, but never adds words of its own; its answer is checked before it is typed.
@@ -97,7 +97,13 @@ rebuild. Put its SHA-1 in `app/tauri.local.json`, which is not committed:
 { "bundle": { "macOS": { "signingIdentity": "YOUR CERTIFICATE'S SHA-1" } } }
 ```
 
-Then `npm run app` builds `target/debug/bundle/macos/道.app`. 道 asks for the microphone,
+On Linux, the hotkey is read from the keyboard itself and the paste shortcut typed by a virtual one,
+which needs a udev rule (`crates/platform/linux/70-dao-input.rules`). The deb and rpm packages
+install it; otherwise Settings › Permissions has a command for it. Your other programs can then read
+the keyboard too. On Wayland the windows go through XWayland, since Wayland does not let the capsule
+stay on top.
+
+On macOS, `npm run app` builds `target/debug/bundle/macos/道.app`. 道 asks for the microphone,
 Accessibility (to read the field you dictate into and type the text) and Input Monitoring (for
 the key); Settings › Permissions shows what is missing.
 

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { listModels, type LocalModel } from '../../../shared/api';
 import { Section } from '../../components/Section';
 import { useT } from '../../i18n';
-import { downloads } from '../../state/downloads';
+import { downloads, takeOver } from '../../state/downloads';
 import { notifyError } from '../../state/notices';
 import { useSetting } from '../../state/settings';
 import { useStore } from '../../state/store';
@@ -18,7 +18,10 @@ export function Models() {
   const finished = useStore(downloads, (all) => Object.values(all).filter((d) => d.done).length);
 
   const refresh = useCallback(() => {
-    listModels().then(setModels, notifyError);
+    listModels().then((list) => {
+      takeOver(list);
+      setModels(list);
+    }, notifyError);
   }, []);
 
   // read again on arrival and whenever a download finishes

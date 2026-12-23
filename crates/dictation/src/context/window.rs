@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use super::remove_fence_tags;
+use super::{MARGIN, remove_fence_tags};
 use crate::terms::redact_private_text;
 use crate::text::first_chars;
 
@@ -20,20 +20,20 @@ impl WindowText {
     /// Characters of the title kept.
     pub const TITLE_LIMIT: usize = 200;
 
-    /// Keeps `texts` in the order the window was read, each once, up to the limit, and redacts
-    /// links, email addresses and secret-like words. None when nothing useful is left.
+    /// Keeps `texts` in the order the window was read, each once, redacts links, email addresses
+    /// and secret-like words, and cuts the rest to the limit. None when nothing useful is left.
     pub fn new(title: Option<&str>, texts: &[String]) -> Option<Self> {
         let mut seen = HashSet::new();
         let mut kept = Vec::new();
         let mut characters = 0;
         for text in texts.iter().map(|text| text.trim()) {
-            if characters >= Self::LIMIT {
+            if characters >= Self::LIMIT + MARGIN {
                 break;
             }
             if text.is_empty() || !seen.insert(text) {
                 continue;
             }
-            let clipped = first_chars(text, Self::LIMIT - characters);
+            let clipped = first_chars(text, Self::LIMIT + MARGIN - characters);
             characters += clipped.chars().count();
             kept.push(clipped);
         }

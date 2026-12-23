@@ -1,12 +1,14 @@
-import { useEffect, useState } from 'react';
-import { recordHotkey, stopRecordingHotkey, type Hotkey } from '../../../shared/api';
+import { useEffect, useRef, useState } from 'react';
+import type { Hotkey } from '../../../shared/api';
 import { Button } from '../../components/Button';
 import { KeyHint } from '../../components/KeyHint';
 import { Row } from '../../components/Row';
 import { useT } from '../../i18n';
 import { commandKeys, DEFAULT_HOTKEY, defaultRewriteHotkey, hotkeyCaps, hotkeyName } from '../../lib/hotkey';
 import { appInfo } from '../../state/app';
+import { recordFor, recording as recordingNow, stopRecordingFor, type HotkeySetting } from '../../state/hotkeyRecording';
 import { getSetting, setSetting, useSetting } from '../../state/settings';
+import { useStore } from '../../state/store';
 import type { Strings } from '../../strings';
 
 export function DictationKeyRow() {
@@ -39,8 +41,6 @@ export function RewriteKeyRow() {
   );
 }
 
-type HotkeySetting = 'hotkey' | 'rewriteHotkey';
-
 interface Props {
   setting: HotkeySetting;
   /** The one whose key this one cannot have. */
@@ -57,7 +57,8 @@ function HotkeyRow({ setting, other, title, note, standard, canBeOff }: Props) {
   const t = useT();
   const hotkey = useSetting(setting);
   const platform = appInfo().platform;
-  const [recording, setRecording] = useState(false);
+  const recording = useStore(recordingNow, (now) => now?.setting === setting);
+  const focused = useRef<HTMLElement | null>(null);
   // why the keys just pressed can't be used, as the Rust side says it
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -69,29 +70,29 @@ function HotkeyRow({ setting, other, title, note, standard, canBeOff }: Props) {
 
   const record = async () => {
     // Space or Return pressed while recording would otherwise click Change again
-    (document.activeElement as HTMLElement | null)?.blur();
+    focused.current = document.activeElement as HTMLElement | null;
+    focused.current?.blur();
     setProblem(null);
-    setRecording(true);
     try {
-      const next = await recordHotkey();
+      const next = await recordFor(setting);
       if (next) save(next);
     } catch (reason) {
       setProblem(String(reason));
-    } finally {
-      setRecording(false);
     }
   };
 
   // On another page or in another app, the next keys pressed are not meant for this.
   useEffect(() => {
     if (!recording) return;
-    const stop = () => void stopRecordingHotkey();
+    const stop = () => stopRecordingFor(setting);
     addEventListener('blur', stop);
     return () => {
       removeEventListener('blur', stop);
       stop();
+      // back to Change for the keyboard and VoiceOver, unless the user has gone on to something else
+      if (!recordingNow.get() && document.activeElement === document.body) focused.current?.focus();
     };
-  }, [recording]);
+  }, [recording, setting]);
 
   const fullNote = (
     <>

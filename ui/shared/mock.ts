@@ -30,12 +30,16 @@ let settings: Settings = { ...data.settings };
 let history: HistoryItem[] = [...data.history];
 let terms = data.terms.map((term) => ({ ...term, heard: [...term.heard] }));
 let suggestions = [...data.suggestions];
-const keys: Record<KeyName, boolean> = { openai: false, openrouter: true, llm: false };
-// as the Rust side does: OpenRouter for Dictate falls back to the key saved for recognition
-const llmKey = () => keys.llm || (settings.llmProvider === 'openrouter' && keys.openrouter);
+const keys = { openai: false, openrouter: true };
+// as the Rust side does: each language model service has a key of its own, and so has each address
+// of Local and Custom; OpenRouter falls back to the key saved for recognition
+const llmKeys = new Set<string>();
+const llmServer = () => `${settings.llmProvider} ${settings.llmBaseUrl}`;
+const llmKey = () => llmKeys.has(llmServer()) || (settings.llmProvider === 'openrouter' && keys.openrouter);
 const permissions = { ...data.permissions };
 const models = data.models.map((m) => ({ ...m }));
 let recorded = 0;
+let stopKeys = () => {};
 
 // ---------- a dictation, start to finish ----------
 
@@ -49,6 +53,8 @@ const mute = location.search.includes('mute');
 // `?rewrite`, or Right Command (Right Control): what is said is about the selected text
 let rewrites = location.search.includes('rewrite');
 let practice: string | null = null;
+/** The walkthrough's sample when this recording began: closing the walkthrough does not change that. */
+let sampled: string | null = null;
 let atHand: HistoryItem | null = null;
 
 const state = (message: CapsuleMessage | null = null): DictationState => ({ phase, rewrites: rewrites && phase === 'recording', message });
@@ -65,6 +71,7 @@ const say = (message: Partial<CapsuleMessage> & Pick<CapsuleMessage, 'step'>) =>
 
 function startRecording() {
   setPhase('recording');
+  sampled = practice;
   let t = 0;
   levelTimer = window.setInterval(() => {
     t += 1;
@@ -122,10 +129,10 @@ async function recognize(item: HistoryItem) {
   setPhase('inserting');
   await wait(150);
   const text = data.samples[history.length % data.samples.length];
-  const told = { text: '不好意思，这个需求目前时间不太够，恐怕做不了。', recognized: '客气一点', original: practice ?? '这个需求做不了，时间不够。', app: practice ? null : 'Notes' };
+  const told = { text: '不好意思，这个需求目前时间不太够，恐怕做不了。', recognized: '客气一点', original: sampled ?? '这个需求做不了，时间不够。', app: sampled ? null : 'Notes' };
   const said = { text, recognized: polish ? text.replace(/[，。,.]/g, ' ').toLowerCase() : null };
   const done = { ...item, ...(rewrites ? told : said), failed: null };
-  if (settings.saveHistory) put(done);
+  if (settings.saveHistory && !(rewrites && sampled)) put(done);
   else emit('dictation-done', done);
   // every third one shows how the capsule carries a message
   finished += 1;
@@ -139,11 +146,18 @@ async function download(id: string) {
   const total = model.sizeMb * 1_000_000;
   // `?badnet`: the connection breaks on the way
   const breaks = location.search.includes('badnet');
+  model.downloading = true;
   for (let received = 0; received < total; received += total / 40) {
+    // one more after a cancel, as may be on its way on the Rust side
     emit('model-download', { id, received, total, done: false, error: null });
+    if (!model.downloading) return;
     await wait(80);
-    if (breaks && received > total / 4) return emit('model-download', { id, received: 0, total, done: true, error: offline });
+    if (breaks && received > total / 4) {
+      model.downloading = false;
+      return emit('model-download', { id, received: 0, total, done: true, error: offline });
+    }
   }
+  model.downloading = false;
   model.installed = true;
   emit('model-download', { id, received: total, total, done: true, error: null });
 }
@@ -194,10 +208,12 @@ const commands: Record<string, (args: Args) => unknown> = {
   get_key_status: () => ({
     openai: keys.openai ? 'own' : 'none',
     openrouter: keys.openrouter ? 'own' : 'none',
-    llm: keys.llm ? 'own' : llmKey() ? 'shared' : 'none',
+    llm: llmKeys.has(llmServer()) ? 'own' : llmKey() ? 'shared' : 'none',
   }),
   set_key: ({ name, value }) => {
-    keys[name as KeyName] = value !== '';
+    if (name !== 'llm') keys[name as Exclude<KeyName, 'llm'>] = value !== '';
+    else if (value) llmKeys.add(llmServer());
+    else llmKeys.delete(llmServer());
   },
   check_language_model: async () => {
     await wait(700);
@@ -209,7 +225,7 @@ const commands: Record<string, (args: Args) => unknown> = {
       return { ok: true, message: '', why: null };
     }
     await wait(600);
-    return keys[provider as KeyName] ? { ok: true, message: '', why: null } : { ok: false, message: '', why: noKey };
+    return keys[provider as keyof typeof keys] ? { ok: true, message: '', why: null } : { ok: false, message: '', why: noKey };
   },
 
   get_permissions: () => ({ ...permissions }),
@@ -272,13 +288,16 @@ const commands: Record<string, (args: Args) => unknown> = {
 
   list_input_devices: () => data.devices,
   get_app_info: () => data.appInfo,
-  // a tap the first time, a combination after that; `?badkey` gives keys that can't be used
+  // a tap the first time, a combination after that; `?badkey` gives keys that can't be used. A new
+  // recording ends the one before.
   record_hotkey: async () => {
-    await wait(1500);
+    stopKeys();
+    const stopped = new Promise((stop) => (stopKeys = () => stop(true)));
+    if (await Promise.race([stopped, wait(1500)])) return null;
     if (location.search.includes('badkey')) throw 'needsModifier';
     return recorded++ === 0 ? 'rightCmd' : 'Shift+Cmd+Space';
   },
-  stop_recording_hotkey: () => {},
+  stop_recording_hotkey: () => stopKeys(),
   get_default_prompt: () => data.defaultPrompt,
   list_llm_providers: () => data.llmServices,
   list_online_models: async ({ listFor, refresh }) => {
@@ -290,7 +309,11 @@ const commands: Record<string, (args: Args) => unknown> = {
   practise_rewrite: ({ sample }) => {
     practice = sample as string | null;
   },
-  cancel_download: () => {},
+  cancel_download: ({ id }) => {
+    const model = models.find((m) => m.id === id);
+    if (model) model.downloading = false;
+    emit('model-download', { id, received: 0, total: 0, done: true, error: { cause: 'none', detail: '' } });
+  },
   toggle_dictation: () => (phase === 'idle' ? startRecording() : finish()),
   finish_dictation: () => finish(),
   cancel_dictation: () => {
@@ -305,6 +328,9 @@ const commands: Record<string, (args: Args) => unknown> = {
   set_interface_language: () => {},
 };
 
+// `?downloading`: begun before this window was opened
+if (location.search.includes('downloading')) void download('qwen3-asr-0.6b');
+
 // the keys a set-up app hears everywhere, here in this window alone
 addEventListener('keyup', ({ code }) => {
   const isRewrite = code === 'MetaRight' || code === 'ControlRight';
@@ -313,8 +339,10 @@ addEventListener('keyup', ({ code }) => {
   void commands.toggle_dictation({});
 });
 
-/** As the Rust side does: another language model service brings its own address and model. */
+/** As the Rust side does: another language model service brings its own address and model, and every change is told as an event. */
 function updateSettings(patch: Partial<Settings>): Settings {
+  // `?nosave`: the settings file cannot be written
+  if (location.search.includes('nosave')) throw 'The settings could not be saved.';
   const next = { ...settings, ...patch };
   const service = data.llmServices.find((s) => s.id === next.llmProvider);
   if (next.llmProvider !== settings.llmProvider && service) {
@@ -322,6 +350,7 @@ function updateSettings(patch: Partial<Settings>): Settings {
     next.llmModel = patch.llmModel ?? service.fallbackModel;
   }
   settings = next;
+  emit('settings-changed', structuredClone(settings));
   return settings;
 }
 

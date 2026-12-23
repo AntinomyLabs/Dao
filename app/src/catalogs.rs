@@ -82,10 +82,11 @@ impl Catalogs {
                 ModelList { catalog, fetched_at: Some(now), error: None }
             }
             Err(error) => {
-                log::info!("model list for {name} not read: {error}");
+                let why = Why::of(&error);
+                log::info!("the model list for {list_for:?} was not read: {}", why.in_log());
                 let (fetched_at, catalog) =
                     kept.map_or((None, Catalog::default()), |(at, catalog)| (Some(at), catalog));
-                ModelList { catalog, fetched_at, error: Some(Why::of(&error)) }
+                ModelList { catalog, fetched_at, error: Some(why) }
             }
         }
     }
@@ -93,23 +94,44 @@ impl Catalogs {
 
 type Read = Box<dyn FnOnce() -> Result<Catalog, String>>;
 
-/// The name the list is kept under, and how to read it; none for services without a list.
+/// The name the list is kept under, and how to read it; none for services without a list, and for
+/// a language model that nothing uses.
 fn source(settings: &Settings, list_for: ListFor) -> Option<(String, Read)> {
     match list_for {
         ListFor::LanguageModel => {
+            if !settings.uses_language_model() && settings.rewrite_hotkey.is_none() {
+                return None;
+            }
             let provider = settings.llm_service();
             let base_url = settings.llm_base_url.trim().to_owned();
-            let key = settings.llm_key().unwrap_or_default();
             let name = format!("llm {} {base_url}", provider.id);
-            Some((name, Box::new(move || catalog::language_models(provider, &base_url, &key))))
+            let settings = settings.clone();
+            Some((
+                name,
+                Box::new(move || {
+                    // Anyone may read a public list. The others go by the key, which like
+                    // everything else stays here until the note on online services is read.
+                    let key = if provider.public_list {
+                        String::new()
+                    } else {
+                        settings.check_notice(settings.llm_is_online())?;
+                        settings.llm_key()?
+                    };
+                    catalog::language_models(provider, &base_url, &key)
+                }),
+            ))
         }
         ListFor::Recognition => match settings.recognition {
             RecognitionProvider::Openrouter => {
                 Some(("speech openrouter".into(), Box::new(catalog::openrouter_speech_models)))
             }
             RecognitionProvider::Openai => {
-                let key = settings.key(KeyName::Openai).unwrap_or_default();
-                Some(("speech openai".into(), Box::new(move || catalog::openai_speech_models(&key))))
+                let settings = settings.clone();
+                let read = move || {
+                    settings.check_notice(true)?;
+                    catalog::openai_speech_models(&settings.key(KeyName::Openai)?)
+                };
+                Some(("speech openai".into(), Box::new(read)))
             }
             RecognitionProvider::Local | RecognitionProvider::Apple => None,
         },
@@ -118,4 +140,36 @@ fn source(settings: &Settings, list_for: ListFor) -> Option<(String, Read)> {
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Cause;
+    use crate::settings::AfterRecognition;
+
+    fn settings(llm_provider: &str) -> Settings {
+        let service = cloud::llm::provider(llm_provider).unwrap();
+        Settings { llm_provider: service.id.into(), llm_base_url: service.base_url.into(), ..Settings::default() }
+    }
+
+    #[test]
+    fn a_list_that_takes_a_key_is_not_read_before_the_note_is() {
+        let mut openai = settings("openai");
+        openai.recognition = RecognitionProvider::Openai;
+        for list_for in [ListFor::LanguageModel, ListFor::Recognition] {
+            let (_, read) = source(&openai, list_for).unwrap();
+            assert_eq!(Why::of(&read().unwrap_err()).cause, Cause::Notice);
+        }
+    }
+
+    #[test]
+    fn a_language_model_that_nothing_uses_is_not_asked() {
+        let mut settings = settings("openrouter");
+        assert!(source(&settings, ListFor::LanguageModel).is_some(), "the rewrite key uses it");
+        settings.rewrite_hotkey = None;
+        assert!(source(&settings, ListFor::LanguageModel).is_none());
+        settings.after_recognition = AfterRecognition::Dictate;
+        assert!(source(&settings, ListFor::LanguageModel).is_some());
+    }
 }

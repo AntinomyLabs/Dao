@@ -71,7 +71,7 @@
 .side-status .dim { color: var(--text-3); }
 .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px rgba(126, 201, 143, 0.14); }
 [data-phase="recording"] > .dot { background: var(--rec); box-shadow: 0 0 0 3px rgba(255, 107, 91, 0.18); animation: breathe 1.4s ease-in-out infinite; }
-[data-phase="transcribing"] > .dot, [data-phase="polishing"] > .dot, [data-phase="inserting"] > .dot {
+[data-phase="transcribing"] > .dot, [data-phase="polishing"] > .dot, [data-phase="rewriting"] > .dot, [data-phase="inserting"] > .dot {
   background: var(--text-2);
   box-shadow: 0 0 0 3px var(--tint);
   animation: breathe 0.9s ease-in-out infinite;

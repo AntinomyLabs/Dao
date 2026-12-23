@@ -88,6 +88,15 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .row-text p { max-width: 46em; margin-top: 2px; color: var(--text-2); font-size: 12.5px; text-wrap: pretty; }
 :root[lang^="zh"] .row-text p { line-height: 1.65; }
 .row-text .row-hint { display: block; margin-top: 6px; color: var(--warn); }
+.row-text .command {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--tint);
+  font: 11.5px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
 .row-control { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
 /* ---------- small rounded tags: In use, Edited, Allowed ---------- */

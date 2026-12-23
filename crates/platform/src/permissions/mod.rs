@@ -68,10 +68,13 @@ pub fn request(kind: PermissionKind) {
     sys::request(kind);
 }
 
-/// How to grant `kind` by hand, for systems where the app cannot ask (Linux device access).
-/// `None` where [`request`] does the job.
-pub fn hint(kind: PermissionKind) -> Option<&'static str> {
-    sys::hint(kind)
+/// The command with which the user grants whatever is missing in a terminal, on systems where 道
+/// cannot ask (Linux device access). `None` where [`request`] does the job.
+pub fn command() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    return Some(linux::command());
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 #[cfg(test)]

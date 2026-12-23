@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use cloud::llm::ChatRequest;
 use dictation::{AppCategory, FocusContext, check, prompt};
-use platform::focus;
 use platform::insert::{self, InsertOutcome, NoSelection, Selection};
 
 use super::language_model;
@@ -38,7 +37,7 @@ impl Subject {
 /// without a selection and a language model, and they should not have to speak first to hear so.
 /// `practice`: the walkthrough's sample, which counts as selected while 道 itself is in front.
 pub(super) fn subject(settings: &Settings, practice: Option<String>) -> Result<Subject, Message> {
-    let subject = match focus::focused_target() {
+    let subject = match insert::settled_focus() {
         Some(target) if target.is_own_app() => practice.map(Subject::Practice).ok_or(NoSelection::Nothing),
         Some(target) => insert::selection(&target).map(Subject::Selected),
         None => Err(NoSelection::Nothing),
@@ -80,7 +79,7 @@ pub(super) fn replace(settings: &Settings, app_id: &str, subject: &Subject, text
     match subject {
         Subject::Practice(_) => InsertOutcome::Inserted,
         Subject::Selected(_) if AppCategory::from_app_id(app_id) == Some(AppCategory::Terminal) => {
-            insert::insert_text(text, None, keep)
+            insert::insert_text(text, None, keep, false)
         }
         Subject::Selected(selection) => insert::replace_selection(selection, text, keep),
     }

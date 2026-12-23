@@ -6,7 +6,7 @@ import { useT } from '../../i18n';
 import { afterRecognitionOptions } from '../../lib/options';
 import { setSetting, useSetting } from '../../state/settings';
 
-/** The two settings most often changed between dictations. */
+/** The settings most often changed between dictations. */
 export function QuickSettings() {
   const t = useT();
   const after = useSetting('afterRecognition');
@@ -22,7 +22,10 @@ export function QuickSettings() {
           onChange={(value) => setSetting('afterRecognition', value)}
         />
       </Row>
-      <SettingToggle name="shareWindowText" title={t.dictate.shareWindow} note={t.dictate.shareWindowNote} />
+      {/* says what the language model may see, so only with one at work */}
+      {after === 'dictate' && (
+        <SettingToggle name="shareWindowText" title={t.dictate.shareWindow} note={t.dictate.shareWindowNote} />
+      )}
     </Section>
   );
 }

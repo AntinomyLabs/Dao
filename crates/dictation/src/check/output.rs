@@ -1,5 +1,6 @@
 //! Cleans boring wrappers off the model's answer before it is checked.
 
+use super::thinking::without_thinking;
 use crate::text::starts_with_ignoring_ascii_case;
 
 /// Labels some models put before the text even when told not to.
@@ -8,13 +9,13 @@ const LABELS: &[&str] = &["Corrected text:", "Corrected:", "Output:", "Result:",
 /// Quote pairs a whole answer is sometimes wrapped in.
 const QUOTES: &[(char, char)] = &[('"', '"'), ('“', '”'), ('\'', '\''), ('‘', '’')];
 
-/// The model's answer without a leading label, a code fence, the transcript tags, or quotes
-/// around it, unless `said`, the transcript, starts with the same label or mark itself.
-/// Only such wrappers are removed; whether the text is safe to insert is for
+/// The model's answer without the thinking before it, a leading label, a code fence, the
+/// transcript tags, or quotes around it, unless `said`, the transcript, starts with the same label
+/// or mark itself. Only such wrappers are removed; whether the text is safe to insert is for
 /// [`super::rejection_reason`] to decide.
 pub fn normalize_model_output(output: &str, said: &str) -> String {
     let said = said.trim();
-    let mut value = output.trim();
+    let mut value = without_thinking(output, said);
     let label = LABELS.iter().find(|label| starts_with_ignoring_ascii_case(value, label));
     if let Some(label) =
         label.filter(|label| !starts_with_ignoring_ascii_case(said, label.trim_end_matches([':', '：'])))
@@ -23,7 +24,7 @@ pub fn normalize_model_output(output: &str, said: &str) -> String {
     }
     let unfenced;
     if value.starts_with("```") && value.ends_with("```") {
-        unfenced = value.replace("```text", "").replace("```", "");
+        unfenced = inside_fence(value).replace("```", "");
         value = unfenced.trim();
     }
     if let Some(inner) = value.strip_prefix("<transcript>").and_then(|rest| rest.strip_suffix("</transcript>")) {
@@ -43,6 +44,17 @@ pub fn normalize_model_output(output: &str, said: &str) -> String {
     value.to_owned()
 }
 
+/// The text in a fence, without what the first line says about it, such as "markdown".
+fn inside_fence(fenced: &str) -> &str {
+    let inside = fenced.trim_matches('`');
+    match inside.split_once('\n') {
+        // Some models put the text itself on that line.
+        Some((label, text)) if label.trim_end().bytes().all(|b| b.is_ascii_graphic()) => text,
+        Some(_) => inside,
+        None => inside.strip_prefix("text ").unwrap_or(inside),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +68,29 @@ mod tests {
         assert_eq!(normalize_model_output("  'quoted'  ", ""), "quoted");
         assert_eq!(normalize_model_output("\"", ""), "");
         assert_eq!(normalize_model_output("<transcript>你好。</transcript>", ""), "你好。");
+    }
+
+    #[test]
+    fn the_whole_first_line_of_a_fence_goes() {
+        for output in [
+            "```markdown\n1. 牛奶\n2. 面包\n```",
+            "```\n1. 牛奶\n2. 面包\n```",
+            "```txt \r\n1. 牛奶\n2. 面包\n```",
+            "````md\n1. 牛奶\n2. 面包\n````",
+        ] {
+            assert_eq!(normalize_model_output(output, "第一牛奶第二面包"), "1. 牛奶\n2. 面包", "{output}");
+        }
+        assert_eq!(normalize_model_output("```text hello```", ""), "hello");
+        assert_eq!(normalize_model_output("```明天开会\n后天休息```", ""), "明天开会\n后天休息");
+        assert_eq!(normalize_model_output("```let us meet\ntomorrow```", ""), "let us meet\ntomorrow");
+        assert_eq!(normalize_model_output("```", ""), "");
+    }
+
+    #[test]
+    fn the_thinking_before_the_answer_goes() {
+        let output = "<think>\nThe user said: 你好\n</think>\n\nOutput: 你好。";
+        assert_eq!(normalize_model_output(output, "嗯你好"), "你好。");
+        assert_eq!(normalize_model_output("<think>The user", "嗯你好"), "");
     }
 
     #[test]

@@ -5,8 +5,9 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use super::message::Message;
+use super::message::{Message, Step};
 use crate::events::{DictationState, Phase};
+use crate::stores::HistoryItem;
 
 pub(super) struct Line<T> {
     recording: bool,
@@ -16,8 +17,8 @@ pub(super) struct Line<T> {
     last_number: u64,
     /// The number at which the last recording began.
     last_started: u64,
-    /// The first is shown. One that offers to bring something back is never pushed aside: what
-    /// comes after it waits.
+    /// The first is shown. One that offers to bring something back is never pushed aside for good:
+    /// a message without a button is shown before it, and one with a button after it.
     notices: VecDeque<Notice<T>>,
 }
 
@@ -26,12 +27,16 @@ struct Job<T> {
     number: u64,
     take: Arc<T>,
     phase: Phase,
-    /// Others were in line before it.
-    is_behind: bool,
+    /// Others were in line with it, before or behind.
+    had_company: bool,
+    /// For History, once it is being typed.
+    text: Option<HistoryItem>,
 }
 
 /// What the capsule says, and the recordings its button would bring back.
 struct Notice<T> {
+    /// A new one each time it is hidden. When its time is up it is ended by its number, so only
+    /// the time on screen counts, and shown again it has all of it.
     number: u64,
     message: Message,
     takes: Vec<Arc<T>>,
@@ -86,24 +91,39 @@ impl<T> Line<T> {
         self.rewrites = rewrites;
         self.last_started = self.next_number();
         self.notices.retain(|notice| notice.message.is_last_chance());
+        self.hide_notices();
     }
 
     pub fn stop_recording(&mut self) {
         self.recording = false;
     }
 
+    /// The recording under way, if any, is lost to an error in 道 itself. The user has to hear of
+    /// it, or they would wait for their text.
+    pub fn lose_recording(&mut self) {
+        if std::mem::take(&mut self.recording) {
+            self.say(Message::plain(Step::Recognition), Vec::new());
+        }
+    }
+
     /// Puts a recording at the end of the line; the number stands for it from then on.
     pub fn join(&mut self, take: Arc<T>) -> u64 {
         let number = self.next_number();
-        let is_behind = !self.jobs.is_empty();
-        self.jobs.push_back(Job { number, take, phase: Phase::Transcribing, is_behind });
+        let had_company = !self.jobs.is_empty();
+        self.jobs.iter_mut().for_each(|job| job.had_company = true);
+        self.jobs.push_back(Job { number, take, phase: Phase::Transcribing, had_company, text: None });
         number
     }
 
-    /// Another dictation was under way at some time since `number` was spoken, so what has focus
-    /// now may be meant for that one.
+    /// The number of the first recording in line that `is_it` knows.
+    pub fn find(&self, is_it: impl Fn(&T) -> bool) -> Option<u64> {
+        self.jobs.iter().find(|job| is_it(&job.take)).map(|job| job.number)
+    }
+
+    /// Another dictation was under way at some time since `number` joined the line, so what has
+    /// focus now may be meant for that one.
     pub fn overlaps(&self, number: u64) -> bool {
-        self.last_started > number || self.jobs.iter().any(|job| job.number == number && job.is_behind)
+        self.last_started > number || self.jobs.iter().any(|job| job.number == number && job.had_company)
     }
 
     /// Still in line: neither done nor cancelled.
@@ -121,6 +141,18 @@ impl<T> Line<T> {
         }
     }
 
+    /// From here on `number` cannot be cancelled. `text` is what History gets if the app quits
+    /// before it is done, see [`texts_being_typed`](Self::texts_being_typed).
+    pub fn begin_typing(&mut self, number: u64, text: Option<HistoryItem>) {
+        if let Some(job) = self.jobs.iter_mut().find(|job| job.number == number) {
+            (job.phase, job.text) = (Phase::Inserting, text);
+        }
+    }
+
+    pub fn is_typing(&self, number: u64) -> bool {
+        self.jobs.iter().any(|job| job.number == number && job.phase == Phase::Inserting)
+    }
+
     pub fn leave(&mut self, number: u64) {
         self.jobs.retain(|job| job.number != number);
     }
@@ -132,17 +164,32 @@ impl<T> Line<T> {
         cancelled.into_iter().map(|job: Job<T>| job.take).collect()
     }
 
-    /// Says `message`; its button brings back `takes`. Replaces a message without a button, and
-    /// waits behind one that has it.
+    /// Says `message`; its button brings back `takes`. It replaces a message without a button. One
+    /// that has a button makes way for a message without, which may be the answer to a key just
+    /// pressed, and is shown again after it; another one with a button waits its turn.
     pub fn say(&mut self, message: Message, takes: Vec<Arc<T>>) {
-        let number = self.next_number();
         self.notices.retain(|notice| !notice.takes.is_empty());
-        self.notices.push_back(Notice { number, message, takes });
+        let is_brief = takes.is_empty();
+        if is_brief {
+            self.hide_notices();
+        }
+        let notice = Notice { number: self.next_number(), message, takes };
+        if is_brief { self.notices.push_front(notice) } else { self.notices.push_back(notice) }
     }
 
-    /// The button of the message shown was pressed: the recordings to do again. The message is over.
+    /// What was shown is not any more. If it is shown again, its time starts anew.
+    fn hide_notices(&mut self) {
+        for notice in &mut self.notices {
+            self.last_number += 1;
+            notice.number = self.last_number;
+        }
+    }
+
+    /// The button was pressed: the recordings to do again. That message is over. One without a
+    /// button may have come before it in the same moment.
     pub fn take_back(&mut self) -> Vec<Arc<T>> {
-        self.notices.pop_front().map_or_else(Vec::new, |notice| notice.takes)
+        let pressed = self.notices.iter().position(|notice| !notice.takes.is_empty());
+        pressed.and_then(|index| self.notices.remove(index)).map_or_else(Vec::new, |notice| notice.takes)
     }
 
     /// The recordings `same` knows are being done again from elsewhere: no message offers them now.
@@ -150,7 +197,8 @@ impl<T> Line<T> {
         self.notices.retain(|notice| !notice.takes.iter().any(|take| same(take)));
     }
 
-    /// The time of message `number` is up. Its recordings go with it.
+    /// The time of message `number` is up. Its recordings go with it. A number from before it was
+    /// hidden ends nothing.
     pub fn expire(&mut self, number: u64) {
         self.notices.retain(|notice| notice.number != number);
     }
@@ -163,6 +211,11 @@ impl<T> Line<T> {
         waiting.chain(failed).cloned().collect()
     }
 
+    /// The texts on their way into a field, for when the app quits before they are in History.
+    pub fn texts_being_typed(&self) -> Vec<HistoryItem> {
+        self.jobs.iter().filter_map(|job| job.text.clone()).collect()
+    }
+
     fn next_number(&mut self) -> u64 {
         self.last_number += 1;
         self.last_number
@@ -171,7 +224,7 @@ impl<T> Line<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::message::{Button, Step};
+    use super::super::message::Button;
     use super::*;
 
     /// Stands for a recording.
@@ -267,9 +320,14 @@ mod tests {
     }
 
     #[test]
-    fn a_message_with_a_button_is_not_pushed_aside() {
+    fn a_message_with_a_button_is_only_pushed_aside_for_a_moment() {
         let mut line = line();
         line.say(Message::cancelled(), vec![Arc::new(Name("cancelled"))]);
+        line.say(Message::plain(Step::NothingSelected), Vec::new());
+        assert_eq!(said(&line), Some(Step::NothingSelected), "a key was pressed, and this is why nothing came of it");
+        line.expire(line.view().message.unwrap());
+        assert_eq!(said(&line), Some(Step::Cancelled), "back again");
+
         line.say(Message::plain(Step::Copied), Vec::new());
         line.say(failed(), vec![Arc::new(Name("failed"))]);
         assert_eq!(said(&line), Some(Step::Cancelled));
@@ -278,6 +336,41 @@ mod tests {
         assert_eq!(said(&line), Some(Step::Recognition));
         line.stop_offering(|take| take.0 == "failed");
         assert_eq!(said(&line), None, "done again from History meanwhile");
+    }
+
+    #[test]
+    fn a_button_does_what_it_said_even_if_another_message_came_first() {
+        let mut line = line();
+        line.say(Message::cancelled(), vec![Arc::new(Name("cancelled"))]);
+        line.say(Message::plain(Step::Copied), Vec::new());
+        assert_eq!(names(line.take_back()), ["cancelled"], "pressed in the moment the other one came");
+        assert_eq!(said(&line), Some(Step::Copied));
+    }
+
+    #[test]
+    fn only_the_time_on_screen_counts() {
+        let mut line = line();
+        line.say(failed(), vec![Arc::new(Name("unsaved"))]);
+        let hide = [
+            |line: &mut Line<Name>| {
+                line.start_recording(false);
+                line.stop_recording();
+            },
+            |line: &mut Line<Name>| {
+                line.say(Message::plain(Step::Copied), Vec::new());
+                line.expire(line.view().message.unwrap());
+            },
+        ];
+        for hide in hide {
+            let before = line.view().message.unwrap();
+            hide(&mut line);
+            // the timer of the time before runs out
+            line.expire(before);
+            assert_eq!(said(&line), Some(Step::Recognition));
+            assert_ne!(line.view().message, Some(before), "so its time starts anew");
+        }
+        line.expire(line.view().message.unwrap());
+        assert_eq!(said(&line), None);
     }
 
     #[test]
@@ -304,6 +397,65 @@ mod tests {
         let second = line.join(Arc::new(Name("second")));
         line.leave(first);
         assert!(line.overlaps(second), "typing the first may have brought its app to the front");
+    }
+
+    #[test]
+    fn recordings_brought_back_together_overlap() {
+        let mut line = line();
+        for name in ["first", "second"] {
+            line.join(Arc::new(Name(name)));
+        }
+        let takes = line.cancel();
+        line.say(Message::cancelled(), takes);
+        let jobs: Vec<u64> = line.take_back().into_iter().map(|take| line.join(take)).collect();
+        assert!(jobs.iter().all(|&job| line.overlaps(job)), "each goes where it was spoken, the first too");
+        line.leave(jobs[1]);
+        assert!(line.overlaps(jobs[0]), "whatever became of the other");
+    }
+
+    #[test]
+    fn a_recording_in_line_is_found_again() {
+        let mut line = line();
+        let job = line.join(Arc::new(Name("retried")));
+        assert_eq!(line.find(|take| take.0 == "retried"), Some(job));
+        line.leave(job);
+        assert_eq!(line.find(|take| take.0 == "retried"), None);
+    }
+
+    #[test]
+    fn a_recording_lost_to_an_error_is_not_lost_in_silence() {
+        let mut line = line();
+        line.start_recording(false);
+        line.lose_recording();
+        assert_eq!((line.phase(), said(&line)), (Phase::Idle, Some(Step::Recognition)));
+        line.start_recording(false);
+        line.stop_recording();
+        line.lose_recording();
+        assert_eq!(said(&line), None, "nothing was being recorded");
+    }
+
+    #[test]
+    fn a_text_being_typed_is_kept_when_the_app_quits() {
+        let item = HistoryItem {
+            id: "typing".into(),
+            at: 0,
+            text: "text".into(),
+            recognized: None,
+            original: None,
+            app: None,
+            seconds: 1.0,
+            failed: None,
+        };
+        let mut line = line();
+        let typing = line.join(Arc::new(Name("typing")));
+        line.join(Arc::new(Name("waiting")));
+        assert!(line.texts_being_typed().is_empty() && !line.is_typing(typing));
+        line.begin_typing(typing, Some(item.clone()));
+        assert!(line.is_typing(typing));
+        assert_eq!(line.texts_being_typed(), [item]);
+        assert_eq!(names(line.unfinished()), ["waiting"], "as a text, not as a recording to try again");
+        line.leave(typing);
+        assert!(line.texts_being_typed().is_empty(), "it is in History by now");
     }
 
     #[test]

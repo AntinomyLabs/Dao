@@ -20,6 +20,11 @@ pub(crate) struct Handle {
     pub element: Option<Element>,
 }
 
+/// Where the app names neither, there is nothing to tell them apart by.
+pub(super) fn is_same_element(one: &Handle, other: &Handle) -> bool {
+    one.element == other.element
+}
+
 pub(super) fn focused_target() -> Option<FocusTarget> {
     let mut focused = focused_element();
     let pid = focused.as_ref().and_then(Element::pid).or_else(frontmost_pid)?;
@@ -67,10 +72,16 @@ fn focused_element() -> Option<Element> {
     let system = Element::system_wide();
     // Asking the focused app first gives better answers in browsers and Electron editors than
     // the system-wide shortcut alone.
-    system
-        .element(attr::FOCUSED_APPLICATION)
-        .and_then(|app| app.element(attr::FOCUSED_ELEMENT))
-        .or_else(|| system.element(attr::FOCUSED_ELEMENT))
+    let app = system.element(attr::FOCUSED_APPLICATION);
+    if let Some(element) = app.as_ref().and_then(|app| app.element(attr::FOCUSED_ELEMENT)) {
+        return Some(element);
+    }
+    // With 道 in front the shortcut would end in our own windows, on this thread (see `ax`).
+    let is_own = match &app {
+        Some(app) => app.is_own(),
+        None => frontmost_pid() == Some(std::process::id()),
+    };
+    if is_own { None } else { system.element(attr::FOCUSED_ELEMENT) }
 }
 
 /// The process of the app in front. Accessibility answers from the window server; AppKit's

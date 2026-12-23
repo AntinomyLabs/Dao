@@ -35,10 +35,6 @@ pub(super) fn request(kind: PermissionKind) {
     }
 }
 
-pub(super) fn hint(_kind: PermissionKind) -> Option<&'static str> {
-    None
-}
-
 /// Denied when any of the three switches is off: microphone access for this device, for this
 /// user, or for desktop apps.
 fn microphone() -> PermissionState {

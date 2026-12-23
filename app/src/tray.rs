@@ -4,6 +4,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use serde::Deserialize;
+#[cfg(target_os = "macos")]
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};

@@ -21,6 +21,15 @@ pub(super) fn audible_output() -> Option<Output> {
     }
 }
 
+/// Not noted here, so a crash leaves the sound off until the user turns it on.
+pub(super) fn name(_output: &Output) -> Option<String> {
+    None
+}
+
+pub(super) fn muted_output(_name: &str) -> Option<Output> {
+    None
+}
+
 pub(super) fn set_muted(output: &Output, muted: bool) -> bool {
     crate::com::ensure_mta();
     // SAFETY: as above; no event context.

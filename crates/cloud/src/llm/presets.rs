@@ -39,6 +39,12 @@ impl Provider {
     pub fn default_model(&self) -> &'static str {
         self.fallback_model
     }
+
+    /// The user says where it is: a model on this computer, or a service of their own choosing.
+    /// Any other is at `base_url` and nowhere else.
+    pub fn takes_address(&self) -> bool {
+        matches!(self.id, "local" | "custom")
+    }
 }
 
 /// In the order Settings lists them.

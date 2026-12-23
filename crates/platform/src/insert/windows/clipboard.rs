@@ -7,16 +7,23 @@ use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE, HGLOBAL};
 use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber, OpenClipboard,
-    SetClipboardData,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::System::Ole::CF_UNICODETEXT;
+use windows::core::{PCWSTR, w};
 
 use crate::insert::Purpose;
+
+/// With anything in this format on it, the clipboard goes neither into the history (Win+V) nor to
+/// the user's other devices.
+const NOT_FOR_HISTORY: PCWSTR = w!("ExcludeClipboardContentFromMonitorProcessing");
 
 /// What the clipboard held: (format, bytes) pairs.
 pub(in crate::insert) struct SavedClipboard {
     formats: Vec<(u32, Vec<u8>)>,
+    /// The sequence number that went with it.
+    number: u32,
 }
 
 /// The clipboard's sequence number right after our write.
@@ -43,10 +50,16 @@ pub(in crate::insert) fn save_clipboard() -> Option<SavedClipboard> {
             formats.push((format, bytes));
         }
     }
-    Some(SavedClipboard { formats })
+    // SAFETY: no arguments.
+    Some(SavedClipboard { formats, number: unsafe { GetClipboardSequenceNumber() } })
 }
 
 impl SavedClipboard {
+    /// Nothing was copied since.
+    pub(in crate::insert) fn is_current(&self) -> bool {
+        holds(&Mark(self.number))
+    }
+
     pub(in crate::insert) fn restore(self) {
         let Some(_open) = Open::new() else {
             log::warn!("clipboard: busy, could not put back what it held");
@@ -60,7 +73,7 @@ impl SavedClipboard {
     }
 }
 
-pub(in crate::insert) fn put_text(text: &str, _purpose: Purpose) -> Result<Mark, String> {
+pub(in crate::insert) fn put_text(text: &str, purpose: Purpose) -> Result<Mark, String> {
     let units: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let bytes: Vec<u8> = units.iter().flat_map(|unit| unit.to_ne_bytes()).collect();
     {
@@ -69,6 +82,13 @@ pub(in crate::insert) fn put_text(text: &str, _purpose: Purpose) -> Result<Mark,
         unsafe { EmptyClipboard() }.map_err(|e| format!("cannot empty the clipboard: {e}"))?;
         if !set(u32::from(CF_UNICODETEXT.0), &bytes) {
             return Err("the clipboard refused the text".into());
+        }
+        if purpose == Purpose::Paste {
+            // SAFETY: the name is a valid wide string.
+            let format = unsafe { RegisterClipboardFormatW(NOT_FOR_HISTORY) };
+            if format == 0 || !set(format, &[0]) {
+                log::warn!("clipboard: the text may be listed in the clipboard history");
+            }
         }
     }
     // SAFETY: no arguments.

@@ -6,6 +6,7 @@ mod audio;
 mod devices;
 mod level;
 pub mod local;
+mod mix;
 mod recognizer;
 mod recorder;
 mod resample;

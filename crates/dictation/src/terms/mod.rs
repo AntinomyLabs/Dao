@@ -2,6 +2,7 @@
 //! recognition hints and spelling fixes, and capitalized names ("Redis") from the front window.
 //! Only these words leave this module; links, email addresses and secret-like words never do.
 
+mod codes;
 mod private;
 
 pub use private::redact_private_text;
@@ -10,6 +11,7 @@ use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
+use codes::looks_like_a_code;
 use regex::Regex;
 
 /// Terms taken from the focused field.
@@ -108,9 +110,9 @@ fn technical_terms(texts: &[String], limit: usize) -> Vec<String> {
     terms
 }
 
-/// All ASCII.
+/// All ASCII, and none that looks like a password or a code.
 fn tokens(text: &str) -> impl Iterator<Item = &str> {
-    TOKEN.find_iter(text).map(|token| token.as_str())
+    TOKEN.find_iter(text).map(|token| token.as_str()).filter(|token| !looks_like_a_code(token))
 }
 
 /// Spelled like code or a product: all caps, letters with digits or separators, or camelCase.

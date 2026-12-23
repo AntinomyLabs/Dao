@@ -1,13 +1,11 @@
 //! Sends chat requests to the language model service chosen in Settings.
 
-use std::net::IpAddr;
-
-use reqwest::Url;
 use reqwest::blocking::RequestBuilder;
 use serde_json::{Map, Value};
 
 use super::codec::Codec;
 use super::{ChatRequest, Completion, LlmError, Provider};
+use crate::address::{self, CHAT};
 use crate::failure::Failure;
 use crate::http;
 
@@ -34,12 +32,11 @@ impl ChatClient {
         if provider.id != "openrouter" && provider.id != "custom" && crate::transcription::is_openrouter_key(api_key) {
             return Err(LlmError::Setup(format!("this is an OpenRouter key; {} needs its own", provider.name)));
         }
-        let base_url = base_url.trim();
-        if !is_allowed(base_url) {
-            return Err(LlmError::Setup("the address must start with https://".into()));
-        }
+        let endpoint = address::call(base_url, CHAT)
+            .filter(|_| address::is_allowed(base_url))
+            .ok_or_else(|| LlmError::Setup("the address must start with https://".into()))?;
         let extra_fields = serde_json::from_str(provider.extra_fields).unwrap_or_default();
-        Ok(Self { codec: provider.codec, endpoint: endpoint(base_url), api_key: api_key.into(), extra_fields })
+        Ok(Self { codec: provider.codec, endpoint: endpoint.into(), api_key: api_key.into(), extra_fields })
     }
 
     /// Sends one request and waits for the whole answer, at most `request.timeout`.
@@ -49,7 +46,7 @@ impl ChatClient {
         }
         log::info!(
             "chat with {}: {} + {} characters, up to {} tokens",
-            request.model,
+            in_log(request.model),
             request.system_prompt.chars().count(),
             request.user_text.chars().count(),
             request.max_output_tokens,
@@ -58,9 +55,9 @@ impl ChatClient {
         let completion = self.codec.completion(&response).ok_or(Failure::InvalidResponse)?;
         log::info!(
             "{} answered {} characters, finished by {}; {}",
-            completion.model.as_deref().unwrap_or(request.model),
+            in_log(completion.model.as_deref().unwrap_or(request.model)),
             completion.text.chars().count(),
-            completion.finish_reason.as_deref().unwrap_or("?"),
+            in_log(completion.finish_reason.as_deref().unwrap_or("?")),
             completion.usage.map_or("usage not given".into(), |usage| usage.to_string()),
         );
         Ok(completion)
@@ -71,7 +68,7 @@ impl ChatClient {
         if let Value::Object(fields) = &mut body {
             fields.extend(self.extra_fields.clone());
         }
-        let mut builder = http::client().post(&self.endpoint).json(&body).timeout(request.timeout);
+        let mut builder = http::post(&self.endpoint).json(&body).timeout(request.timeout);
         if !self.api_key.is_empty() {
             builder = builder.bearer_auth(&self.api_key);
         }
@@ -82,30 +79,10 @@ impl ChatClient {
     }
 }
 
-/// HTTPS, or plain HTTP to this computer or the local network, where users run their own models.
-pub(crate) fn is_allowed(base_url: &str) -> bool {
-    let Ok(url) = Url::parse(base_url) else {
-        return false;
-    };
-    url.scheme() == "https" || (url.scheme() == "http" && is_on_this_network(base_url))
-}
-
-/// The address is this computer or the local network: text sent there stays with the user.
-pub fn is_on_this_network(base_url: &str) -> bool {
-    let Some(host) = Url::parse(base_url.trim()).ok().and_then(|url| url.host_str().map(str::to_owned)) else {
-        return false;
-    };
-    match host.trim_start_matches('[').trim_end_matches(']').parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
-        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unique_local(),
-        Err(_) => host == "localhost" || host.ends_with(".local"),
-    }
-}
-
-/// The chat completions address under a base URL, unless the URL already is one.
-fn endpoint(base_url: &str) -> String {
-    let base = base_url.trim_end_matches('/');
-    if base.ends_with("chat/completions") { base.to_owned() } else { format!("{base}/chat/completions") }
+/// A name the service gave, for the log: the service may write anything there, so no more of it than
+/// the longest names take, and nothing that reads like text.
+fn in_log(name: &str) -> String {
+    name.chars().filter(char::is_ascii_graphic).take(80).collect()
 }
 
 #[cfg(test)]
@@ -190,9 +167,10 @@ mod tests {
     }
 
     #[test]
-    fn the_endpoint_is_built_from_any_form_of_base_url() {
-        assert_eq!(endpoint("https://example.com/v1/"), "https://example.com/v1/chat/completions");
-        assert_eq!(endpoint("https://example.com/v1/chat/completions"), "https://example.com/v1/chat/completions");
+    fn a_name_in_the_log_is_no_place_for_text() {
+        assert_eq!(in_log("openai/gpt-5.4-nano:batch"), "openai/gpt-5.4-nano:batch");
+        assert_eq!(in_log("我的秘密\nERROR x"), "ERRORx");
+        assert_eq!(in_log(&"m".repeat(500)).len(), 80);
     }
 
     #[test]

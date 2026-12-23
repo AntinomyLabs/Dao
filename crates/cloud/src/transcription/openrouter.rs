@@ -104,8 +104,8 @@ impl OpenRouterTranscriber {
             return Err("no model chosen".into());
         }
         let check = |request: RequestBuilder| http::send(request.timeout(CHECK_TIMEOUT));
-        check(http::client().get(KEY).bearer_auth(key)).map_err(|failure| failure.reason())?;
-        match check(http::client().get(model_url(&self.model))) {
+        check(http::get(KEY).bearer_auth(key)).map_err(|failure| failure.reason())?;
+        match check(http::get(model_url(&self.model).as_str())) {
             Ok(_) => Ok(format!("Key works. {} is available.", self.model)),
             Err(Failure::Status(404, _)) => Err(format!("OpenRouter has no model “{}”", self.model)),
             Err(failure) => Err(failure.reason()),
@@ -113,8 +113,7 @@ impl OpenRouterTranscriber {
     }
 
     fn upload(&self, api_key: &str, upload: &Upload<'_>, limit: Duration) -> RequestBuilder {
-        http::client()
-            .post(Self::ENDPOINT)
+        http::post(Self::ENDPOINT)
             .bearer_auth(api_key)
             // Lets OpenRouter attribute the requests to the app.
             .header("X-Title", APP_NAME)

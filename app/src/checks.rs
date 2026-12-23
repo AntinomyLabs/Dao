@@ -12,6 +12,7 @@ use crate::settings::{RecognitionProvider, Settings};
 /// Sends one short sentence through the language model with the current settings and shows
 /// what came back.
 pub fn language_model(settings: &Settings) -> Result<String, String> {
+    settings.check_notice(settings.llm_is_online())?;
     let sample = "我想用配森解析杰森文件";
     let system_prompt = dictation::prompt::system_prompt(&settings.dictate_prompt, None);
     let request = ChatRequest {
@@ -36,6 +37,7 @@ pub fn language_model(settings: &Settings) -> Result<String, String> {
 
 /// An empty `Ok`: that it works is all there is to say, and the window has its own words for it.
 pub fn recognition_key(provider: RecognitionProvider, settings: &Settings) -> Result<String, String> {
+    settings.check_notice(provider.is_online())?;
     let works = match provider {
         RecognitionProvider::Local => Ok(()),
         RecognitionProvider::Apple => speech::apple::prepare(settings.language).map_err(|error| error.to_string()),
@@ -51,4 +53,20 @@ pub fn recognition_key(provider: RecognitionProvider, settings: &Settings) -> Re
         }
     };
     works.map(|()| String::new())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::{Cause, Why};
+
+    #[test]
+    fn a_check_sends_nothing_before_the_note_is_read() {
+        let settings = Settings::default();
+        assert!(settings.llm_is_online() && !settings.cloud_notice_accepted);
+        let cause = |result: Result<String, String>| Why::of(&result.unwrap_err()).cause;
+        assert_eq!(cause(language_model(&settings)), Cause::Notice);
+        assert_eq!(cause(recognition_key(RecognitionProvider::Openai, &settings)), Cause::Notice);
+        assert_eq!(cause(recognition_key(RecognitionProvider::Openrouter, &settings)), Cause::Notice);
+    }
 }

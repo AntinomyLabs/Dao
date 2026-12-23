@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { clearHistory, deleteHistoryItem, getHistory, on, type HistoryItem } from '../../../shared/api';
-import { lastDictation, readLastDictation } from '../../state/dictation';
+import { isPractice, lastDictation, readLastDictation } from '../../state/dictation';
 import { notifyError } from '../../state/notices';
 import { getSetting } from '../../state/settings';
 
@@ -17,9 +17,11 @@ export function useHistory() {
     let open = true;
     getHistory().then((list) => open && setItems(list), notifyError);
     const stop = on('dictation-done', (item) => {
+      // what became of the walkthrough's sample is not kept
+      const isNew = getSetting('saveHistory') && !isPractice(item);
       setItems((list) => {
         const isHere = list?.some((other) => other.id === item.id);
-        return list && (isHere || getSetting('saveHistory')) ? put(list, item) : list;
+        return list && (isHere || isNew) ? put(list, item) : list;
       });
     });
     return () => {
@@ -46,6 +48,8 @@ export function useHistory() {
       lastDictation.set(null);
     } catch (error) {
       notifyError(error);
+      // part of it may be gone all the same
+      getHistory().then(setItems, notifyError);
     }
   };
 

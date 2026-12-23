@@ -34,14 +34,14 @@ pub fn selection(target: &FocusTarget) -> Result<Selection, NoSelection> {
 pub fn replace_selection(selection: &Selection, text: &str, keep_without_field: bool) -> InsertOutcome {
     let target = &selection.target;
     if !target.editable && target.has_element() {
-        return insert_text(text, None, keep_without_field);
+        return insert_text(text, None, keep_without_field, false);
     }
     // Pasted anywhere else, it would add to what is there, or replace something else.
     let is_still_selected = || {
         let now = focus::focused_target().filter(|now| now.pid == target.pid);
         now.is_some_and(|now| read(&now).is_ok_and(|text| text == selection.text))
     };
-    paste(my_turn(), text, target, keep_without_field, &is_still_selected)
+    paste(my_turn(), text, target, keep_without_field, false, &is_still_selected)
 }
 
 /// To be called in one's turn at the clipboard.

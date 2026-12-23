@@ -964,6 +964,7 @@ version = "0.1.0"
 dependencies = [
  "cloud",
  "dictation",
+ "gtk",
  "keyring",
  "log",
  "platform",
@@ -3311,6 +3312,7 @@ dependencies = [
  "arboard",
  "atspi",
  "block2",
+ "dictation",
  "dispatch2",
  "evdev",
  "handy-keys",

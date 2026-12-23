@@ -4,13 +4,14 @@
 //! by default). Chromium and Electron apps expose an empty tree unless a screen reader or
 //! `--force-renderer-accessibility` turned it on; then no element is found, the app may not
 //! be found either, and the target is "whatever has focus" (pid 0), which still gets the paste.
-//! Wayland gives no other way to learn which window is in front.
+//! Many terminals have no tree at all. Wayland gives no other way to learn which window is in front.
 
 mod app;
 pub(crate) mod bus;
 mod text;
 mod window;
 
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use atspi::proxy::accessible::AccessibleProxyBlocking;
@@ -18,6 +19,7 @@ use atspi::proxy::collection::CollectionProxyBlocking;
 use atspi::{MatchType, ObjectMatchRule, SortOrder, State};
 use zbus::blocking::Connection;
 
+use super::walk::{Limits, Look, find};
 use super::{FocusTarget, FocusedText, Reach, Selected, WindowRead};
 use bus::Node;
 
@@ -29,6 +31,10 @@ const SEARCH_BUDGET: Duration = Duration::from_millis(300);
 pub(crate) struct Handle {
     pub window: Option<Node>,
     pub element: Option<Node>,
+}
+
+pub(super) fn is_same_element(one: &Handle, other: &Handle) -> bool {
+    one.window == other.window && one.element == other.element
 }
 
 pub(super) fn focused_target() -> Option<FocusTarget> {
@@ -114,10 +120,55 @@ fn active_window(connection: &Connection, app: &Node) -> Option<Node> {
     })
 }
 
-/// One call: the window's Collection interface finds the focused descendant.
+/// One call where the window's Collection interface finds the focused descendant. GTK 4 and Qt
+/// before 6.11 do not have it and say so; there it is looked for.
 fn focused_in(connection: &Connection, window: &Node) -> Option<Node> {
     let collection: CollectionProxyBlocking = bus::proxy(connection, window)?;
     let rule = ObjectMatchRule::builder().states([State::Focused], MatchType::All).build();
-    let found = collection.get_matches(rule, SortOrder::Canonical, 1, false).ok()?;
-    found.first().and_then(Node::from_ref)
+    match collection.get_matches(rule, SortOrder::Canonical, 1, false) {
+        Ok(found) => found.first().and_then(Node::from_ref),
+        Err(zbus::Error::MethodError(..)) => search_focus(window),
+        // A busy app would not answer the many questions of a search either.
+        Err(_) => None,
+    }
+}
+
+/// Goes through the window for the element that says it is focused. This is asked several times in
+/// a dictation, so the last one found is asked first.
+fn search_focus(window: &Node) -> Option<Node> {
+    /// With its window: each window of an app may have an element that thinks so.
+    static LAST: Mutex<Option<(Node, Node)>> = Mutex::new(None);
+    let connection = bus::walk_connection()?;
+    let state = |element: &Node| bus::proxy::<AccessibleProxyBlocking>(&connection, element)?.get_state().ok();
+    let last = || LAST.lock().unwrap_or_else(PoisonError::into_inner);
+
+    let before = last().clone().filter(|(its_window, _)| its_window == window);
+    if let Some((_, before)) = before
+        && state(&before).is_some_and(|now| now.contains(State::Focused))
+    {
+        return Some(before);
+    }
+    let started = Instant::now();
+    let found = find(
+        window.clone(),
+        &Limits::default(),
+        || started.elapsed(),
+        |element| {
+            let Some(state) = state(element) else { return Look::Inside(Vec::new()) };
+            // The window as a whole says nothing about where in it.
+            if state.contains(State::Focused) && element != window {
+                return Look::Found;
+            }
+            // Pages behind the one on top, closed panels.
+            if element != window && !state.contains(State::Showing) && !state.contains(State::Visible) {
+                return Look::Inside(Vec::new());
+            }
+            let children = bus::proxy::<AccessibleProxyBlocking>(&connection, element)
+                .and_then(|element| element.get_children().ok())
+                .unwrap_or_default();
+            Look::Inside(children.iter().filter_map(Node::from_ref).collect())
+        },
+    );
+    *last() = found.clone().map(|element| (window.clone(), element));
+    found
 }

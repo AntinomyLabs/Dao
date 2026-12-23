@@ -4,9 +4,13 @@
 use std::time::Duration;
 
 use uiautomation::core::UICacheRequest;
-use uiautomation::types::{ControlType, UIProperty};
+use uiautomation::patterns::UITextPattern;
+use uiautomation::types::{ControlType, TextAttribute, UIProperty};
 use uiautomation::{UIAutomation, UIElement};
-use windows::Win32::UI::Accessibility::{IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, TreeScope};
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation8, IUIAutomation, IUIAutomation2, IUIAutomationCacheRequest, TreeScope,
+};
 use windows::core::Interface;
 
 use crate::com::ensure_mta;
@@ -35,7 +39,11 @@ pub(crate) fn with_automation<R>(f: impl FnOnce(&UIAutomation) -> Option<R>) -> 
 
 fn make_automation() -> Option<UIAutomation> {
     ensure_mta();
-    let automation = UIAutomation::new_direct().ok()?;
+    // The newer class has the time limits (Windows 8); the older one may not.
+    // SAFETY: this thread has joined an apartment, and the class makes this interface.
+    let newer: windows::core::Result<IUIAutomation> =
+        unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) };
+    let automation = newer.map(UIAutomation::from).or_else(|_| UIAutomation::new_direct()).ok()?;
     set_call_timeout(&automation, CALL_TIMEOUT);
     Some(automation)
 }
@@ -44,6 +52,7 @@ fn make_automation() -> Option<UIAutomation> {
 pub(crate) fn set_call_timeout(automation: &UIAutomation, timeout: Duration) {
     let raw: &IUIAutomation = automation.as_ref();
     let Ok(timeouts) = raw.cast::<IUIAutomation2>() else {
+        log::debug!("UI Automation has no time limits here; a hung app may hold up reading");
         return;
     };
     let milliseconds = u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX);
@@ -55,7 +64,7 @@ pub(crate) fn set_call_timeout(automation: &UIAutomation, timeout: Duration) {
 }
 
 /// Properties read with every element in one round trip.
-pub(crate) const PROPERTIES: [UIProperty; 8] = [
+pub(crate) const PROPERTIES: [UIProperty; 9] = [
     UIProperty::ControlType,
     UIProperty::Name,
     UIProperty::IsPassword,
@@ -64,6 +73,7 @@ pub(crate) const PROPERTIES: [UIProperty; 8] = [
     UIProperty::IsTextPatternAvailable,
     UIProperty::IsValuePatternAvailable,
     UIProperty::ValueIsReadOnly,
+    UIProperty::ProcessId,
 ];
 
 /// A cache request for [`PROPERTIES`], of the element alone or with its children.
@@ -114,17 +124,73 @@ pub(crate) fn facts(element: &UIElement) -> Facts {
     }
 }
 
-/// The element takes typed text: an enabled field that is not a password field and whose
-/// value is not read-only. Documents (Word, browsers' rich editors) count when they take
-/// keyboard focus and expose their text.
-pub(crate) fn is_editable(facts: &Facts) -> bool {
+/// `element`, fetched with [`cache_request`], takes typed text now.
+pub(crate) fn takes_text(element: &UIElement) -> bool {
+    is_editable(&facts(element), || is_text_read_only(element))
+}
+
+/// An enabled field that is not a password field and whose value is not read-only. Documents
+/// (Word, browsers' rich editors) count when they take keyboard focus and expose their text. So do
+/// web pages and PDFs that are only read, which is why the text itself is asked then.
+fn is_editable(facts: &Facts, is_text_read_only: impl FnOnce() -> Option<bool>) -> bool {
     if facts.password || !facts.enabled {
         return false;
     }
     let writable_value = facts.has_value && !facts.read_only;
     match facts.control_type {
         Some(ControlType::Edit) => !facts.has_value || !facts.read_only,
-        Some(ControlType::Document) => writable_value || (facts.has_text && facts.focusable),
+        Some(ControlType::Document) if !writable_value => {
+            facts.has_text && facts.focusable && !is_text_read_only().unwrap_or(facts.has_value)
+        }
+        Some(ControlType::Document) => true,
         _ => writable_value && facts.has_text,
+    }
+}
+
+/// Whether the text at the cursor can only be read; `None` when the app does not say, or it differs
+/// within the selection.
+fn is_text_read_only(element: &UIElement) -> Option<bool> {
+    let pattern = element.get_pattern::<UITextPattern>().ok()?;
+    let cursor = pattern.get_selection().ok().and_then(|ranges| ranges.into_iter().next());
+    let range = cursor.or_else(|| pattern.get_document_range().ok())?;
+    let answer = range.get_attribute_value(TextAttribute::IsReadOnly).ok()?;
+    (&answer).try_into().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document(has_value: bool, read_only: bool) -> Facts {
+        Facts {
+            control_type: Some(ControlType::Document),
+            enabled: true,
+            focusable: true,
+            has_text: true,
+            has_value,
+            read_only,
+            ..Facts::default()
+        }
+    }
+
+    #[test]
+    fn a_document_takes_text_unless_it_is_only_read() {
+        assert!(is_editable(&document(true, false), || panic!("its value says enough")));
+        // Word
+        assert!(is_editable(&document(false, false), || Some(false)));
+        assert!(is_editable(&document(false, false), || None));
+        // a PDF, and a web page, whose value is its address
+        assert!(!is_editable(&document(false, false), || Some(true)));
+        assert!(!is_editable(&document(true, true), || Some(true)));
+        assert!(!is_editable(&document(true, true), || None));
+        assert!(is_editable(&document(true, true), || Some(false)));
+    }
+
+    #[test]
+    fn password_fields_and_disabled_ones_take_none() {
+        let secret = Facts { password: true, ..document(true, false) };
+        let disabled = Facts { enabled: false, ..document(true, false) };
+        assert!(!is_editable(&secret, || Some(false)));
+        assert!(!is_editable(&disabled, || Some(false)));
     }
 }

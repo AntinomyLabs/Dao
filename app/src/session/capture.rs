@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use cloud::transcription::{OpenAiTranscriber, OpenRouterTranscriber};
 use dictation::{AppCategory, CursorText, FocusContext};
 use platform::focus::{self, FocusTarget, WindowRead};
+use platform::insert;
 
 use super::rewrite::Subject;
 
@@ -61,7 +62,7 @@ impl Capture {
     pub fn begin(settings: &Settings, dictionary: &[String], subject: Option<Subject>) -> Self {
         warm_connections(settings, settings.uses_language_model() || subject.is_some());
         // Our own windows are never a target: the capsule and settings are not where text goes.
-        let target = focus::focused_target().filter(|target| !target.is_own_app());
+        let target = insert::settled_focus().filter(|target| !target.is_own_app());
         // A rewrite is about the selection alone: no other text on screen goes along.
         let polishing = settings.uses_language_model() && subject.is_none();
         let dictating = polishing && settings.after_recognition == AfterRecognition::Dictate;
@@ -120,8 +121,12 @@ impl Capture {
     }
 }
 
-/// Opens the HTTPS connections the dictation will use while the user is still speaking.
+/// Opens the HTTPS connections the dictation will use while the user is still speaking. None before
+/// the note on online services was read: nothing would be sent over them.
 fn warm_connections(settings: &Settings, language_model: bool) {
+    if !settings.cloud_notice_accepted {
+        return;
+    }
     match settings.recognition {
         RecognitionProvider::Local | RecognitionProvider::Apple => {}
         RecognitionProvider::Openai => cloud::warm(OpenAiTranscriber::ENDPOINT),

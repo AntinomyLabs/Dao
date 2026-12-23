@@ -1,6 +1,8 @@
 //! Which parts of a dictation the user replaced, compared word by word (each CJK character and
 //! punctuation mark on its own) along their longest common subsequence.
 
+use crate::text::differences;
+
 /// A part of the dictation the user replaced with something else.
 pub(super) struct Hunk {
     pub heard: String,
@@ -21,54 +23,20 @@ pub(super) fn replacements(dictated: &str, edited: &str) -> Option<Vec<Hunk>> {
     if a.len() > MOST_TOKENS || b.len() > MOST_TOKENS {
         return None;
     }
-    let common = common_lengths(&a, &b);
-    let at = |i: usize, j: usize| i * (b.len() + 1) + j;
 
     let mut hunks = Vec::new();
     let mut changed = 0;
-    let (mut i, mut j) = (0, 0);
-    let (mut from_i, mut from_j) = (0, 0);
-    loop {
-        let done = i == a.len() && j == b.len();
-        if done || (i < a.len() && j < b.len() && a[i] == b[j]) {
-            if (from_i, from_j) != (i, j) {
-                changed += words(&a[from_i..i]);
-                let (heard, written) = (a[from_i..i].concat(), b[from_j..j].concat());
-                let (heard, written) = (heard.trim(), written.trim());
-                if !heard.is_empty() && !written.is_empty() {
-                    let at_end = a[i..].iter().all(|token| token.trim().is_empty());
-                    hunks.push(Hunk { heard: heard.to_owned(), written: written.to_owned(), at_end });
-                }
-            }
-            if done {
-                break;
-            }
-            (i, j) = (i + 1, j + 1);
-            (from_i, from_j) = (i, j);
-        } else if j == b.len() || (i < a.len() && common[at(i + 1, j)] >= common[at(i, j + 1)]) {
-            i += 1;
-        } else {
-            j += 1;
+    for (from, to) in differences(&a, &b) {
+        changed += words(&a[from.clone()]);
+        let (heard, written) = (a[from.clone()].concat(), b[to].concat());
+        let (heard, written) = (heard.trim(), written.trim());
+        if !heard.is_empty() && !written.is_empty() {
+            let at_end = a[from.end..].iter().all(|token| token.trim().is_empty());
+            hunks.push(Hunk { heard: heard.to_owned(), written: written.to_owned(), at_end });
         }
     }
     let total = words(&a);
     (total < REWRITE_FROM || changed * 2 <= total).then_some(hunks)
-}
-
-/// `table[i * (b.len() + 1) + j]`: the longest common subsequence of `a[i..]` and `b[j..]`.
-fn common_lengths(a: &[&str], b: &[&str]) -> Vec<u16> {
-    let width = b.len() + 1;
-    let mut table = vec![0u16; (a.len() + 1) * width];
-    for i in (0..a.len()).rev() {
-        for j in (0..b.len()).rev() {
-            table[i * width + j] = if a[i] == b[j] {
-                table[(i + 1) * width + j + 1] + 1
-            } else {
-                table[(i + 1) * width + j].max(table[i * width + j + 1])
-            };
-        }
-    }
-    table
 }
 
 /// Tokens that are not spaces.

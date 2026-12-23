@@ -11,6 +11,8 @@ pub struct RecognitionRequest<'a> {
     pub hints: &'a [String],
     /// The app being dictated into, for services that accept a prompt.
     pub app_name: Option<&'a str>,
+    /// The user asked for this recording again: it does hold something, whatever it sounds like.
+    pub insists: bool,
     /// Whether anyone still waits for the text. A recognizer that keeps this computer busy, or
     /// others waiting, looks now and then and gives up.
     pub is_wanted: &'a (dyn Fn() -> bool + Sync),

@@ -23,14 +23,18 @@ export function ModelRow({ model, chosen, onDeleted }: Props) {
   const words = t.recognition.modelWords[model.id];
   const progress = useStore(downloads, (all) => all[model.id]);
   const downloading = progress !== undefined && !progress.done && !progress.error;
-  const share = progress?.total ? progress.received / progress.total : 0;
-  const percent = Math.round(share * 100);
+  // unknown until the first event
+  const share = progress?.total ? progress.received / progress.total : null;
+  const percent = share === null ? undefined : Math.round(share * 100);
   // done before the list is read again; a failed download is over as well, with an error
   const installed = model.installed || (progress?.done === true && !progress.error);
 
   const download = () => {
     markStarted(model.id);
-    downloadModel(model.id).catch(notifyError);
+    downloadModel(model.id).catch((error) => {
+      forget(model.id);
+      notifyError(error);
+    });
   };
 
   const remove = async () => {
@@ -62,11 +66,21 @@ export function ModelRow({ model, chosen, onDeleted }: Props) {
       </div>
       <div className="row-control">
         {downloading ? (
-          <div className="model-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
-            <span className="progress" style={{ '--p': share } as CSSProperties}>
+          <div className="model-progress">
+            <span
+              className="progress"
+              role="progressbar"
+              aria-label={t.recognition.downloading(model.name)}
+              aria-valuenow={percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              style={{ '--p': share ?? 0 } as CSSProperties}
+            >
               <i />
             </span>
-            <span className="num">{percent}%</span>
+            <span className="num" aria-hidden="true">
+              {percent === undefined ? '…' : `${percent}%`}
+            </span>
             <IconButton icon={X} label={t.common.cancel} onClick={() => cancelDownload(model.id).catch(notifyError)} />
           </div>
         ) : installed ? (

@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use speech::Audio;
 
+use crate::files;
+
 pub struct Recordings {
     dir: PathBuf,
 }
@@ -21,14 +23,17 @@ impl Recordings {
         for entry in fs::read_dir(&self.dir).into_iter().flatten().flatten() {
             let path = entry.path();
             let is_wav = path.extension().is_some_and(|extension| extension == "wav");
-            if is_wav && !path.file_stem().and_then(|id| id.to_str()).is_some_and(|id| ids.contains(id)) {
+            // one that was being written when the app ended
+            let is_part = path.extension().is_some_and(|extension| extension == "part");
+            let is_wanted = path.file_stem().and_then(|id| id.to_str()).is_some_and(|id| ids.contains(id));
+            if is_part || (is_wav && !is_wanted) {
                 let _ = fs::remove_file(path);
             }
         }
     }
 
     pub fn save(&self, id: &str, audio: &Audio) -> bool {
-        let saved = fs::create_dir_all(&self.dir).and_then(|()| fs::write(self.path(id), audio.to_wav()));
+        let saved = files::write(&self.path(id), &audio.to_wav());
         if let Err(error) = &saved {
             log::warn!("recording not saved: {error}");
         }

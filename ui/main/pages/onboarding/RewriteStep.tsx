@@ -5,7 +5,7 @@ import { KeyHint } from '../../components/KeyHint';
 import { useT } from '../../i18n';
 import { hotkeyName } from '../../lib/hotkey';
 import { appInfo } from '../../state/app';
-import { dictation, lastDictation } from '../../state/dictation';
+import { dictation, lastDictation, lastPractice } from '../../state/dictation';
 import { llmService } from '../../state/llmServices';
 import { go } from '../../state/navigation';
 import { rewritesOnline } from '../../state/online';
@@ -29,22 +29,10 @@ export function RewriteStep({ onLeave }: StepProps) {
   const { phase, rewrites } = useStore(dictation);
 
   const [openedAt] = useState(Date.now);
-  const [before] = useState(lastDictation.get);
-  const last = useStore(lastDictation);
-  const latest = last && last.at >= openedAt ? last : null;
-  const [changed, setChanged] = useState<string | null>(null);
-  useEffect(() => {
-    if (latest && isPractice(latest)) setChanged(latest.text);
-  }, [latest]);
-  // Home shows what was said for real
-  useEffect(
-    () => () => {
-      const shown = lastDictation.get();
-      if (shown && isPractice(shown)) lastDictation.set(before);
-    },
-    [before],
-  );
-  const text = changed ?? words.sample;
+  const sinceOpened = (item: HistoryItem | null) => (item && item.at >= openedAt ? item : null);
+  const changed = useStore(lastPractice, sinceOpened);
+  const dictated = useStore(lastDictation, sinceOpened);
+  const text = changed?.text ?? words.sample;
   useEffect(() => void practiseRewrite(text), [text]);
   useEffect(() => () => void practiseRewrite(null), []);
 
@@ -55,7 +43,8 @@ export function RewriteStep({ onLeave }: StepProps) {
     if (recording) setWasRewrite(rewrites);
   }, [recording, rewrites]);
   const isDictation = recording ? !rewrites : !wasRewrite;
-  const wrongKey = phase === 'idle' ? latest?.original === null : isDictation;
+  const wasDictated = dictated?.original === null && dictated.at > (changed?.at ?? 0);
+  const wrongKey = phase === 'idle' ? wasDictated : isDictation;
   const now = phase === 'idle' || wrongKey ? 1 : recording ? 2 : 3;
 
   const { permissions, request } = usePermissions();
@@ -102,9 +91,6 @@ export function RewriteStep({ onLeave }: StepProps) {
     </div>
   );
 }
-
-/** What became of the sample: a rewrite in another app has that app's name with it. */
-const isPractice = (item: HistoryItem) => item.original !== null && item.app === null;
 
 /** No language model is ready: no key for the service, or the note on online services not read. */
 function useNeedsModel() {
