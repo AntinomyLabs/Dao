@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "道",
   "mainBinaryName": "dao",
-  "version": "0.1.0",
+  "version": "1.0.0-alpha",
   "identifier": "com.aetherallan.dao",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -65,6 +65,9 @@
       "minimumSystemVersion": "13.0",
       "infoPlist": "Info.plist",
       "entitlements": "Entitlements.plist"
+    },
+    "windows": {
+      "wix": { "version": "1.0.0" }
     },
     "linux": {
       "deb": {

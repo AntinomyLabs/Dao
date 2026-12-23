@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "cloud"
-version = "0.1.0"
+version = "1.0.0-alpha"
 dependencies = [
  "base64 0.23.1",
  "dictation",
@@ -960,7 +960,7 @@ dependencies = [
 
 [[package]]
 name = "dao"
-version = "0.1.0"
+version = "1.0.0-alpha"
 dependencies = [
  "cloud",
  "dictation",
@@ -1059,7 +1059,7 @@ dependencies = [
 
 [[package]]
 name = "dictation"
-version = "0.1.0"
+version = "1.0.0-alpha"
 dependencies = [
  "regex",
  "serde",
@@ -3307,7 +3307,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "platform"
-version = "0.1.0"
+version = "1.0.0-alpha"
 dependencies = [
  "arboard",
  "atspi",
@@ -4197,7 +4197,7 @@ dependencies = [
 
 [[package]]
 name = "speech"
-version = "0.1.0"
+version = "1.0.0-alpha"
 dependencies = [
  "audioadapter-buffers",
  "claxon",
