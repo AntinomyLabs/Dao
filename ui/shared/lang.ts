@@ -1,5 +1,7 @@
 // The interface language (not the dictation language, which is a setting on the Rust side).
-// Chosen in the main window and kept in localStorage, which both windows share.
+// Chosen in the main window and kept in localStorage, for both windows' next start. A window that is
+// open hears of a change by the 'language-changed' event: the browser's own 'storage' event does not
+// reach the capsule's page while it is hidden, which is nearly always.
 
 interface UiLanguage {
   /** In its own language, so whoever needs it can find it. */
@@ -44,11 +46,4 @@ export function saveLang(lang: UiLang) {
   } catch {
     // storage blocked: the choice lasts until the window closes
   }
-}
-
-/** Calls back when the other window changes the language. */
-export function onLangSaved(callback: (lang: UiLang) => void) {
-  addEventListener('storage', (e) => {
-    if (e.key === KEY) callback(savedLang());
-  });
 }

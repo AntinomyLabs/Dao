@@ -1,6 +1,6 @@
 // The words for how a dictation is going and what went wrong with it, in the interface language.
 // A message says which step did not go as planned and what came of it, then why and where to fix
-// it, never a service's name first. The capsule shows them, and History the reasons.
+// it, never a service's name first. The fewer words, the better: it is gone in a few seconds. The capsule shows them, and History the reasons.
 
 import type { CapsuleMessage, Why } from '../api';
 import type { UiLang } from '../lang';

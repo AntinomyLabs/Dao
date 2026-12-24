@@ -74,6 +74,8 @@ fn main() {
             commands::take_back_dictation,
             commands::practise_rewrite,
             commands::set_tray_words,
+            commands::set_pill_size,
+            commands::change_language,
         ])
         .setup(move |app| {
             let handle = app.handle();

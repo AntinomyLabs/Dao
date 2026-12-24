@@ -119,6 +119,16 @@ impl Dictations {
         let _ = self.actions.send(Action::Cancel);
     }
 
+    /// A text was copied from the tray's menu, or was not. The capsule says so: a menu is gone after
+    /// the click, and nothing else would show that it did anything.
+    pub fn say_copied(&self, copied: Result<(), String>) {
+        let message = match copied {
+            Ok(()) => Message::plain(Step::CopiedAgain),
+            Err(error) => Message::new(Step::NotCopied, &error),
+        };
+        self.shared.update(|line| line.say(message, Vec::new()));
+    }
+
     /// The capsule's button, Undo or Retry: turns the recordings it stands for into text again.
     pub fn take_back(&self) {
         let _ = self.actions.send(Action::TakeBack);

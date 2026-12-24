@@ -11,12 +11,13 @@ import {
   getDictationState,
   inBrowserPreview,
   on,
+  setPillSize,
   setTrayWords,
   takeBackDictation,
   toggleDictation,
   type DictationState,
 } from '../shared/api';
-import { onLangSaved, savedLang } from '../shared/lang';
+import { savedLang } from '../shared/lang';
 import { messageLines, messageStrings } from '../shared/messages';
 import { Meter } from './meter';
 
@@ -48,8 +49,11 @@ function render() {
   pill.toggleAttribute('data-rewrites', state.rewrites);
   tag.textContent = strings.rewrite;
   if (phase !== 'idle' && phase !== 'recording') phaseLabel.textContent = strings[phase];
-  if (message) [messageWhat.textContent, messageWhy.textContent] = messageLines(message, strings);
-  pill.toggleAttribute('data-brief', message?.step === 'cancelled');
+  if (message) {
+    const [what, why] = messageLines(message, strings);
+    [messageWhat.textContent, messageWhy.textContent] = [what, why];
+    pill.toggleAttribute('data-brief', !why);
+  }
   again.hidden = !message?.button;
   if (message?.button) again.textContent = strings.button[message.button];
   quiet.textContent = strings.noSound;
@@ -89,11 +93,17 @@ cancel.addEventListener('click', () => void cancelDictation());
 finish.addEventListener('click', () => void finishDictation());
 again.addEventListener('click', () => void takeBackDictation());
 
-// this page is always there, the main window's is not, so the tray gets its words from here
+// once it has stopped growing or shrinking, whatever made it
+let settled = 0;
+new ResizeObserver(() => {
+  clearTimeout(settled);
+  settled = window.setTimeout(() => void setPillSize(pill.offsetWidth, pill.offsetHeight), 50);
+}).observe(pill);
+
+// this page is always there, the main window's is not, so the tray gets its first words from here
 void setTrayWords(strings.tray);
-onLangSaved((lang) => {
+void on('language-changed', (lang) => {
   strings = messageStrings(lang);
-  void setTrayWords(strings.tray);
   render();
 });
 render();

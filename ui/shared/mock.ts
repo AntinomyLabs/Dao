@@ -62,7 +62,7 @@ const state = (message: CapsuleMessage | null = null): DictationState => ({ phas
 function setPhase(next: Phase, message: CapsuleMessage | null = null) {
   phase = next;
   clearTimeout(messageTimer);
-  if (message) messageTimer = window.setTimeout(() => setPhase('idle'), message.button ? 6000 : 3200);
+  if (message) messageTimer = window.setTimeout(() => setPhase('idle'), message.button ? 3000 : 1600);
   emit('dictation-state', state(message));
 }
 
@@ -326,6 +326,8 @@ const commands: Record<string, (args: Args) => unknown> = {
     atHand = null;
   },
   set_tray_words: () => {},
+  set_pill_size: () => {},
+  change_language: ({ language }) => emit('language-changed', language),
 };
 
 // `?downloading`: begun before this window was opened

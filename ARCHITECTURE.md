@@ -108,6 +108,8 @@ function or struct.
 - **The hot path stays lean.** No allocation or locking in the audio callback (it writes to a
   lock-free ring buffer); HTTPS connections are opened while you speak, not after; the window read
   runs in parallel with recording; the capsule window is created once and only shown and hidden.
+- **The capsule is not in the way.** It never takes the focus, and only its pill takes clicks, not
+  the see-through rest of its window (`app/src/windows/clicks.rs`).
 - **Idle costs nothing.** The main window's page exists only while the window is open, and nothing
   animates or polls behind it, or in it once the user has been away from it for a minute. The
   on-device engine lets go of the graphics memory between dictations

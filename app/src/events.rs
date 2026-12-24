@@ -59,8 +59,19 @@ pub fn level(app: &AppHandle, level: f32) {
     }
 }
 
+/// Not while the history is locked, which the tray's menu reads.
 pub fn done(app: &AppHandle, item: &HistoryItem) {
     emit(app, "dictation-done", item);
+    crate::tray::said(app, item);
+}
+
+pub fn language_changed(app: &AppHandle, language: &str) {
+    emit(app, "language-changed", language);
+}
+
+/// Shows a page of the open main window, named as in `windows::show_main_on`.
+pub fn open_page(app: &AppHandle, place: &str) {
+    emit(app, "open-page", place);
 }
 
 pub fn error(app: &AppHandle, about: Option<&'static str>, text: &str) {

@@ -56,6 +56,10 @@ delete it.
 
 **Your keys.** Any modifier key on its own, or a key combination, for each of the two.
 
+**At hand in the menu bar or tray.** The icon's menu copies what you said last, or one of the few
+before it, and the capsule says so. It also switches cleanup, the language you speak and the
+microphone, without opening the window.
+
 **Live model lists.** The models each service offers are read from the service, so new ones
 show up without an update.
 

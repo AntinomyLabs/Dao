@@ -47,7 +47,13 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 }
 
 #[tauri::command]
-pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value) -> Result<Settings> {
+pub fn update_settings(app: AppHandle, patch: Value) -> Result<Settings> {
+    change_settings(&app, &patch)
+}
+
+/// From the window or the tray's menu. What follows from the change is done here too.
+pub fn change_settings(app: &AppHandle, patch: &Value) -> Result<Settings> {
+    let state = app.state::<AppState>();
     // the settings file forgives a bad hotkey; a change from the window should not
     for hotkey in ["hotkey", "rewriteHotkey"].iter().filter_map(|name| patch.get(name)?.as_str()) {
         let hotkey: platform::hotkey::Hotkey = hotkey.parse()?;
@@ -58,11 +64,12 @@ pub fn update_settings(app: AppHandle, state: State<'_, AppState>, patch: Value)
     if let Some(on) = patch.get("launchAtLogin").and_then(Value::as_bool) {
         platform::login::set(on).map_err(|error| error.to_string())?;
     }
-    let after = state.settings_file().update(&patch)?.clone();
+    let after = state.settings_file().update(patch)?.clone();
     // Other windows (the capsule, a second page) keep their copy current.
-    crate::events::settings_changed(&app, &after);
+    crate::events::settings_changed(app, &after);
+    crate::tray::draw(app);
     if (after.hotkey, after.rewrite_hotkey) != (before.hotkey, before.rewrite_hotkey) {
-        hotkey::listen(&app);
+        hotkey::listen(app);
     }
     let recognizer_changed = (after.recognition, &after.local_model, after.language)
         != (before.recognition, &before.local_model, before.language);
@@ -180,13 +187,20 @@ pub fn get_history(state: State<'_, AppState>) -> Vec<HistoryItem> {
 }
 
 #[tauri::command]
-pub fn delete_history_item(state: State<'_, AppState>, id: String) -> Result<()> {
-    state.history().remove(&id).map_err(|error| error.to_string())
+pub fn delete_history_item(app: AppHandle, state: State<'_, AppState>, id: String) -> Result<()> {
+    let removed = state.history().remove(&id).map_err(|error| error.to_string());
+    if removed.is_ok() {
+        crate::tray::forget(&app, Some(&id));
+    }
+    removed
 }
 
 #[tauri::command]
-pub fn clear_history(state: State<'_, AppState>) -> Result<()> {
-    state.history().clear().map_err(|error| error.to_string())
+pub fn clear_history(app: AppHandle, state: State<'_, AppState>) -> Result<()> {
+    let cleared = state.history().clear().map_err(|error| error.to_string());
+    // On an error too: part of it may be gone all the same.
+    crate::tray::forget(&app, None);
+    cleared
 }
 
 /// Recognizes a failed dictation again. Answers when it is done, however it went; the item
@@ -361,6 +375,20 @@ pub fn practise_rewrite(state: State<'_, AppState>, sample: Option<String>) {
 /// The tray's menu follows the interface language.
 #[tauri::command]
 pub async fn set_tray_words(app: AppHandle, words: crate::tray::Words) {
+    crate::tray::set_words(&app, words);
+}
+
+/// The capsule's pill has another size now, in logical pixels.
+#[tauri::command]
+pub fn set_pill_size(app: AppHandle, width: f64, height: f64) {
+    crate::windows::set_pill(&app, (width, height));
+}
+
+/// The user chose another interface language in the main window. `language` is its name there
+/// (`UiLang` in ui/shared/lang.ts); this side has no list of them.
+#[tauri::command]
+pub async fn change_language(app: AppHandle, language: String, words: crate::tray::Words) {
+    crate::events::language_changed(&app, &language);
     crate::tray::set_words(&app, words);
 }
 

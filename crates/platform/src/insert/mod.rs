@@ -147,6 +147,13 @@ pub fn insert_text(
     paste(turn, text, target, keep_without_field, only_there, &|| ready_to_paste(target, only_there))
 }
 
+/// Copies `text` for the user to paste, once an insertion under way has put the clipboard back.
+/// May take a second; call it off the UI thread.
+pub fn copy_text(text: &str) -> Result<(), String> {
+    let _turn = my_turn();
+    sys::put_text(text, Purpose::Keep).map(drop)
+}
+
 /// Pastes `text` in `target`'s app if `is_ready` says so once that app is in front; else leaves
 /// it on the clipboard. See [`insert_text`] for `only_there`.
 fn paste(

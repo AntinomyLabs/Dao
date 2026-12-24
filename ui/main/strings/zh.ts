@@ -23,7 +23,7 @@ export const zh: Strings = {
     idle: '就绪',
     recording: '正在听',
     transcribing: '正在转写',
-    polishing: '正在整理',
+    polishing: '正在润色',
     rewriting: '正在改写',
     inserting: '正在输入',
   },
@@ -47,7 +47,7 @@ export const zh: Strings = {
       idle: '随时可以开始',
       recording: '正在听…',
       transcribing: '正在转写…',
-      polishing: '正在整理…',
+      polishing: '正在润色…',
       rewriting: '正在改写…',
       inserting: '正在输入…',
     },
@@ -75,7 +75,7 @@ export const zh: Strings = {
     title: '说完之后',
     asSpoken: '原样',
     asSpokenNote: '按听到的原样输入，不会发送给语言模型。',
-    dictate: '整理',
+    dictate: '润色',
     dictateNote: '由语言模型补上标点、去掉口头语、按你的改口修正、改对听错的词，说到几件事就排成列表。它会收到识别出的文字。',
   },
 
@@ -84,7 +84,7 @@ export const zh: Strings = {
     lead: '你说过的话，最新的在最前面。',
     search: '搜索',
     all: '全部',
-    cleaned: '已整理',
+    cleaned: '已润色',
     today: '今天',
     yesterday: '昨天',
     count: (n) => `${n} 条`,
@@ -132,7 +132,7 @@ export const zh: Strings = {
 
   settings: {
     title: '设置',
-    tabs: { general: '通用', recognition: '识别', dictate: '整理', permissions: '权限' },
+    tabs: { general: '通用', recognition: '识别', dictate: '润色', permissions: '权限' },
   },
 
   general: {
@@ -160,7 +160,7 @@ export const zh: Strings = {
     title: '听写键',
     note: (tap, combo) => `单独轻按一个修饰键，比如 ${tap}，它在快捷键里照常使用；或者按下一组组合键，比如 ${combo}，前台应用就不会再收到它。`,
     rewriteTitle: '改写键',
-    rewriteNote: '选中一段文字，按一下它，说要怎么改，比如“客气一点”“翻成英文”，再按一下。选中的文字和你说的话会发给“整理”里设置的语言模型。',
+    rewriteNote: '选中一段文字，按一下它，说要怎么改，比如“客气一点”“翻成英文”，再按一下。选中的文字和你说的话会发给“润色”里设置的语言模型。',
     change: '更改',
     reset: '恢复默认',
     turnOff: '关闭',
@@ -212,7 +212,7 @@ export const zh: Strings = {
 
   dictate: {
     contextTitle: '语言模型能看到什么',
-    contextLead: '更多上下文能让整理更贴合你在写的内容，但也会向服务发送更多内容。链接、邮箱地址和看起来像密钥的内容会先被去掉。',
+    contextLead: '更多上下文能让润色更贴合你在写的内容，但也会向服务发送更多内容。链接、邮箱地址和看起来像密钥的内容会先被去掉。',
     matchTone: '按应用调整语气',
     matchToneNote: '聊天里随意些，邮件里用完整的句子，代码里尽量不改。只调标点和排版，不改你的用词。',
     shareCursor: '发送光标附近的文字',
@@ -223,16 +223,16 @@ export const zh: Strings = {
 
   prompt: {
     title: '提示词',
-    note: '整理时交给语言模型的说明。你说的话会单独放在 <transcript> 标签里发送，应用名称等上下文会附在提示词后面。随时可以恢复默认。',
+    note: '润色时交给语言模型的说明。你说的话会单独放在 <transcript> 标签里发送，应用名称等上下文会附在提示词后面。随时可以恢复默认。',
     builtIn: '默认',
     custom: '自定义',
-    label: '整理用的提示词',
+    label: '润色用的提示词',
     reset: '恢复默认',
   },
 
   llm: {
     title: '语言模型',
-    lead: '整理和改写都用它。它会收到识别出的文字、应用名称、少量提示词，以及你在上面允许的内容；改写时还有你选中的文字。',
+    lead: '润色和改写都用它。它会收到识别出的文字、应用名称、少量提示词，以及你在上面允许的内容；改写时还有你选中的文字。',
     rewriting: '改写',
     forRewrites: '改写用的语言模型',
     forRewritesNote: '原样输入用不到语言模型。用改写键修改选中的文字时才需要。',
@@ -242,7 +242,7 @@ export const zh: Strings = {
     addressFirst: '先填接口地址，密钥只会发给那个地址。',
     provider: '服务',
     services: {
-      openrouter: { note: '适合整理的高速付费模型，每句大约 0.0001 美元。' },
+      openrouter: { note: '适合润色的高速付费模型，每句大约 0.0001 美元。' },
       vercel: { note: '一个密钥用上多家厂商的模型，自动交给响应最快的那家。' },
       openai: { note: '稳定的 OpenAI 模型。' },
       deepseek: { note: 'DeepSeek 官方 API，关闭了思考，回答来得及时。' },
@@ -277,7 +277,7 @@ export const zh: Strings = {
     noTrainingNote: '这个模型的所有服务商都承诺不用你发送的内容训练。',
     wordHints: '认屏幕上的词',
     wordHintsNote: '会把屏幕上和词典里的人名、术语当作提示，识别时优先认出它们。',
-    noWordHints: '这个模型不接收提示词，屏幕上的人名和术语帮不上识别；整理那一步仍会参考屏幕内容。',
+    noWordHints: '这个模型不接收提示词，屏幕上的人名和术语帮不上识别；润色那一步仍会参考屏幕内容。',
     reading: '正在读取模型列表…',
     updated: (ago) => `${ago}更新`,
     justNow: '刚刚更新',
@@ -348,7 +348,7 @@ export const zh: Strings = {
     privacyPoints: [
       '使用本机识别时，你的声音不会离开这台电脑。',
       '使用在线识别时，录音会发送给你选择的服务，并附带少量来自词典和屏幕的提示词。',
-      '整理会把识别出的文字、应用名称和少量提示词发送给你的语言模型服务。屏幕上的整段文字只有在你开启后才会发送，并且会先去掉链接、邮箱地址和密钥。',
+      '润色会把识别出的文字、应用名称和少量提示词发送给你的语言模型服务。屏幕上的整段文字只有在你开启后才会发送，并且会先去掉链接、邮箱地址和密钥。',
       '改写会把你选中的文字原样发送，连同你说的改法。',
       'API 密钥保存在系统钥匙串里，这个窗口不会再读到它们。',
       '日志只记录数量，从不记录你说的话。',
@@ -399,7 +399,7 @@ export const zh: Strings = {
       worked: (undo) => `就是这样！在别的应用里也一样，不满意可以按 ${undo} 撤销。还可以接着说别的改法。`,
       wrongKey: (dictation, rewrite) => `${dictation} 是听写键，会把你说的话直接打进去。要改文字，请按 ${rewrite}。`,
       needsPermission: '道还听不到按键或你的声音，请先允许这几项。',
-      needsModel: '改写要用到语言模型，现在还没设置好。可以现在就去，也可以以后在“设置 › 整理”里设置，再从首页回来试。',
+      needsModel: '改写要用到语言模型，现在还没设置好。可以现在就去，也可以以后在“设置 › 润色”里设置，再从首页回来试。',
       setUp: '去设置',
     },
     tryResult: '你说的话',

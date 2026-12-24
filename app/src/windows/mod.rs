@@ -2,12 +2,18 @@
 //! ever shown and hidden, so it appears instantly. The main window exists only while it is open:
 //! its page takes about 100 MB, which 道 does not hold all day in the menu bar.
 
+mod clicks;
+
 use std::thread;
 
 use tauri::{
-    AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalPosition, Manager, Monitor, PhysicalPosition, Position, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
+pub use clicks::set_pill;
+
+use crate::events;
 use crate::state::AppState;
 
 const MAIN: &str = "main";
@@ -33,12 +39,24 @@ pub fn setup(app: &AppHandle) {
 /// Opens the main window, or brings it to the front. Closing it leaves the app in the tray, since
 /// the capsule's window is still there.
 pub fn show_main(app: &AppHandle) {
+    open_main(app, None);
+}
+
+/// The same, on one of its pages: "history", or with a tab "settings/dictate".
+pub fn show_main_on(app: &AppHandle, place: &'static str) {
+    open_main(app, Some(place));
+}
+
+fn open_main(app: &AppHandle, place: Option<&'static str>) {
     if let Some(main) = app.get_webview_window(MAIN) {
+        if let Some(place) = place {
+            events::open_page(app, place);
+        }
         return bring_forward(&main);
     }
     // On a thread of its own: Windows locks up when a window is made while an event is handled.
     let app = app.clone();
-    thread::spawn(move || match create_main(&app) {
+    thread::spawn(move || match create_main(&app, place) {
         Ok(main) => bring_forward(&main),
         // asked for twice, and the other one was quicker
         Err(tauri::Error::WebviewLabelAlreadyExists(_) | tauri::Error::WindowLabelAlreadyExists(_)) => {}
@@ -52,12 +70,16 @@ fn bring_forward(main: &WebviewWindow) {
     let _ = main.set_focus();
 }
 
-fn create_main(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+fn create_main(app: &AppHandle, place: Option<&str>) -> tauri::Result<WebviewWindow> {
     let config = app.config().app.windows.iter().find(|window| window.label == MAIN);
-    let config = config.ok_or(tauri::Error::WindowNotFound)?;
+    let mut config = config.ok_or(tauri::Error::WindowNotFound)?.clone();
+    if let Some(place) = place {
+        // read by ui/main/state/navigation.ts
+        config.url = WebviewUrl::App(format!("index.html#{place}").into());
+    }
     // the last one may have been closed in the middle of the walkthrough
     app.state::<AppState>().set_practice(None);
-    WebviewWindowBuilder::from_config(app, config)?.build()
+    WebviewWindowBuilder::from_config(app, &config)?.build()
 }
 
 /// Shows the capsule at the bottom centre of the screen the pointer is on, without taking
@@ -66,10 +88,14 @@ pub fn show_capsule(app: &AppHandle) {
     let Some(capsule) = app.get_webview_window(CAPSULE) else {
         return;
     };
-    let position = capsule_position(app, &capsule);
+    let place = capsule_place(app, &capsule);
+    #[cfg(not(target_os = "linux"))]
+    if let Some(place) = place {
+        clicks::follow(app, place);
+    }
     on_main_thread(app, move |app| {
-        if let Some(position) = position {
-            let _ = capsule.set_position(position);
+        if let Some(place) = place {
+            let _ = capsule.set_position(place.position());
         }
         #[cfg(target_os = "macos")]
         {
@@ -87,6 +113,8 @@ pub fn show_capsule(app: &AppHandle) {
 
 /// Safe to call from any thread.
 pub fn hide_capsule(app: &AppHandle) {
+    #[cfg(not(target_os = "linux"))]
+    clicks::stop();
     on_main_thread(app, |app| {
         #[cfg(target_os = "macos")]
         {
@@ -112,7 +140,34 @@ fn on_main_thread(app: &AppHandle, work: impl FnOnce(&AppHandle) + Send + 'stati
     }
 }
 
-fn capsule_position(app: &AppHandle, capsule: &WebviewWindow) -> Option<Position> {
+/// Where the capsule's window goes, in the units its system places windows in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Place {
+    corner: (f64, f64),
+    /// Such units to a logical pixel.
+    scale: f64,
+    /// The pointer's pixels to such a unit.
+    pointer: f64,
+}
+
+impl Place {
+    fn position(&self) -> Position {
+        if cfg!(target_os = "macos") {
+            LogicalPosition::new(self.corner.0, self.corner.1).into()
+        } else {
+            PhysicalPosition::new(self.corner.0, self.corner.1).into()
+        }
+    }
+
+    /// How far the pointer is from the window's corner, in logical pixels.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
+    fn in_capsule(&self, pointer: (f64, f64)) -> (f64, f64) {
+        let from = |pointer: f64, corner: f64| (pointer / self.pointer - corner) / self.scale;
+        (from(pointer.0, self.corner.0), from(pointer.1, self.corner.1))
+    }
+}
+
+fn capsule_place(app: &AppHandle, capsule: &WebviewWindow) -> Option<Place> {
     let pointer = app.cursor_position().ok()?;
     let primary = capsule.primary_monitor().ok().flatten();
     // macOS and Linux look a monitor up in points, but give the pointer in pixels of the primary one.
@@ -124,12 +179,12 @@ fn capsule_position(app: &AppHandle, capsule: &WebviewWindow) -> Option<Position
         // In points, which mean the same on every screen: pixels would be read at the scale of
         // the screen the capsule was on last.
         let (corner, size) = (area.position.to_logical::<f64>(scale), area.size.to_logical::<f64>(scale));
-        let place = bottom_centre((corner.x, corner.y), (size.width, size.height), 1.0);
-        return Some(LogicalPosition::new(place.0, place.1).into());
+        let corner = bottom_centre((corner.x, corner.y), (size.width, size.height), 1.0);
+        return Some(Place { corner, scale: 1.0, pointer: unit });
     }
     let corner = (f64::from(area.position.x), f64::from(area.position.y));
-    let place = bottom_centre(corner, (f64::from(area.size.width), f64::from(area.size.height)), scale);
-    Some(PhysicalPosition::new(place.0, place.1).into())
+    let corner = bottom_centre(corner, (f64::from(area.size.width), f64::from(area.size.height)), scale);
+    Some(Place { corner, scale, pointer: 1.0 })
 }
 
 /// The capsule's top left corner in a screen's free area, with `scale` units to a logical pixel.
@@ -185,5 +240,15 @@ mod tests {
         assert_eq!(bottom_centre((1512.0, 25.0), (1920.0, 1055.0), 1.0), (2282.0, 996.0));
         // in pixels, as Windows and Linux place it, on a screen at 150 %
         assert_eq!(bottom_centre((0.0, 0.0), (2880.0, 1800.0), 1.5), (1155.0, 1674.0));
+    }
+
+    #[test]
+    fn the_pointer_is_found_in_the_capsule_on_every_kind_of_screen() {
+        // macOS: the window in points, the pointer in pixels of a Retina screen
+        let retina = Place { corner: (566.0, 818.0), scale: 1.0, pointer: 2.0 };
+        assert_eq!(retina.in_capsule((1512.0, 1692.0)), (190.0, 28.0));
+        // Windows at 150 %: both in pixels
+        let scaled = Place { corner: (1155.0, 1674.0), scale: 1.5, pointer: 1.0 };
+        assert_eq!(scaled.in_capsule((1440.0, 1716.0)), (190.0, 28.0));
     }
 }

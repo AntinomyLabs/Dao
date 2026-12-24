@@ -1,7 +1,9 @@
 // The interface language. useT() gives the strings of the current one; switching re-renders the
 // components that read them.
 
+import { changeLanguage } from '../shared/api';
 import { savedLang, saveLang, UI_LANGS, type UiLang } from '../shared/lang';
+import { messageStrings } from '../shared/messages';
 import { createStore, useStore } from './state/store';
 import { STRINGS, type Strings } from './strings';
 
@@ -23,4 +25,5 @@ export function setLang(next: UiLang) {
   saveLang(next);
   apply(next);
   lang.set(next);
+  void changeLanguage(next, messageStrings(next).tray);
 }

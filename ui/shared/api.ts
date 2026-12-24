@@ -3,6 +3,7 @@
 
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
+import type { UiLang } from './lang';
 
 // In a plain browser (`npx vite`) there is no Rust side: calls go to an in-memory mock so the UI
 // can be previewed. Only the dev server has it: a build leaves it out.
@@ -324,14 +325,31 @@ export const takeBackDictation = () => invoke<void>('take_back_dictation');
 export const practiseRewrite = (sample: string | null) => invoke<void>('practise_rewrite', { sample });
 /** The tray's menu, in the interface language. */
 export interface TrayWords {
-  open: string;
+  copyLast: string;
+  recent: string;
+  allHistory: string;
   start: string;
   finish: string;
+  /** The title of the choice between the next two. */
+  after: string;
+  asSpoken: string;
+  cleanedUp: string;
+  language: string;
+  microphone: string;
+  systemDefault: string;
+  /** With `{name}` where the microphone's name goes. */
+  notConnected: string;
+  open: string;
+  settings: string;
   quit: string;
   /** When the pointer rests on the icon during a recording. */
   listening: string;
 }
 export const setTrayWords = (words: TrayWords) => invoke<void>('set_tray_words', { words });
+/** How large the capsule's pill is now: only the pill takes clicks, not the see-through rest of its window. */
+export const setPillSize = (width: number, height: number) => invoke<void>('set_pill_size', { width, height });
+/** The user chose another interface language: the tray's menu and the capsule change with the window. */
+export const changeLanguage = (language: UiLang, words: TrayWords) => invoke<void>('change_language', { language, words });
 
 // ---------- events from the Rust side ----------
 
@@ -421,7 +439,9 @@ export interface CapsuleMessage extends Why {
     | 'stillTyping'
     | 'rewrite'
     | 'unchanged'
-    | 'notReplaced';
+    | 'notReplaced'
+    | 'copiedAgain'
+    | 'notCopied';
   button: 'undo' | 'retry' | null;
   /** The recording (or the text, for 'notTyped') is in History. */
   saved: boolean;
@@ -457,6 +477,10 @@ interface EventMap {
   'permissions-changed': Permissions;
   /** The waiting suggestions, after one was added, taken or dismissed. */
   'suggestions-changed': Suggestion[];
+  /** Another interface language was chosen in the main window. */
+  'language-changed': UiLang;
+  /** The tray's menu wants a page shown: "history", or with a tab "settings/dictate". */
+  'open-page': string;
 }
 
 export function on<K extends keyof EventMap>(event: K, handler: (payload: EventMap[K]) => void): Promise<UnlistenFn> {

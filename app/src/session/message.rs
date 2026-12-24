@@ -1,7 +1,7 @@
 //! What the capsule says after a dictation that did not go as planned: which step, what came of
 //! it, why, and the button that puts it right. The capsule words it in the interface language
 //! and says where to fix it, so a problem is found by its step ("recognition", "cleanup"), not
-//! by a service's name.
+//! by a service's name. It also says when the tray's menu copied a text, which nothing else shows.
 
 use std::time::Duration;
 
@@ -73,6 +73,10 @@ pub enum Step {
     Unchanged,
     /// The rewritten text could not take the selection's place: it is on the clipboard.
     NotReplaced,
+    /// The user copied an earlier text from the tray's menu, and it worked.
+    CopiedAgain,
+    /// It did not.
+    NotCopied,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,14 +149,17 @@ impl Message {
         self.button == Some(Button::Retry) && !self.saved && self.step != Step::Rewrite
     }
 
-    /// How long the capsule shows it: long enough to read, and to reach for its button.
+    /// How long the capsule shows it: enough for a glance, or to reach for its button. It covers
+    /// what is below.
     pub fn lasts(&self) -> Duration {
         Duration::from_millis(match self.button {
-            None => 3_200,
-            Some(Button::Undo) => 5_000,
+            // one word, and what the user expected
+            None if self.step == Step::CopiedAgain => 800,
+            None => 1_600,
+            Some(Button::Undo) => 2_500,
             // the only chance there is, perhaps after a look at Settings
             Some(Button::Retry) if self.is_last_chance() => 30_000,
-            Some(Button::Retry) => 8_000,
+            Some(Button::Retry) => 4_000,
         })
     }
 }
