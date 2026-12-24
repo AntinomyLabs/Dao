@@ -90,11 +90,13 @@ body {
 .meter { position: absolute; left: 0; top: 6px; width: 100%; height: calc(100% - 12px); display: block; }
 .phase, .message, .quiet { position: absolute; inset: 0; display: none; align-items: center; margin: 0; }
 
-.phase { justify-content: center; gap: 2px; white-space: nowrap; }
-.phase span { margin-right: 4px; animation: rise 0.3s ease-out; }
-.phase i { width: 2px; height: 2px; background: currentColor; animation: hop 1s ease-in-out infinite; }
-.phase i:nth-child(3) { animation-delay: 0.15s; }
-.phase i:nth-child(4) { animation-delay: 0.3s; }
+.phase { justify-content: center; white-space: nowrap; }
+.phase span { animation: rise 0.3s ease-out; }
+/* in the place of ✓, as far from the label as ✕ is on the other side */
+.dots { flex: none; display: none; width: 24px; justify-content: center; gap: 2px; }
+.dots i { width: 2px; height: 2px; background: currentColor; animation: hop 1s ease-in-out infinite; }
+.dots i:nth-child(2) { animation-delay: 0.15s; }
+.dots i:nth-child(3) { animation-delay: 0.3s; }
 @keyframes hop {
   0%, 60%, 100% { transform: translateY(0); opacity: 0.3; }
   30% { transform: translateY(-3px); opacity: 1; }
@@ -150,13 +152,17 @@ body {
 [data-phase="recording"][data-rewrites] .tag { display: block; }
 /* its width, not a flex basis: WebKit leaves that out of the pill's own width */
 [data-phase="recording"][data-rewrites] .middle { flex: none; width: 110px; }
-/* transcribing, polishing, rewriting, inserting: the phase and ✕, a little narrower; ✓ keeps its place so the label stays centred */
-.pill:not([data-phase="recording"]) .finish { visibility: hidden; }
-[data-phase="transcribing"], [data-phase="polishing"], [data-phase="rewriting"], [data-phase="inserting"] { width: 150px; }
+/* transcribing, polishing, rewriting, inserting: ✕, the phase in the very middle, and the dots; a little narrower */
+.pill:not([data-phase="recording"]) .finish { display: none; }
+[data-phase="transcribing"], [data-phase="polishing"], [data-phase="rewriting"], [data-phase="inserting"] { width: 160px; }
 [data-phase="transcribing"] .phase,
 [data-phase="polishing"] .phase,
 [data-phase="rewriting"] .phase,
 [data-phase="inserting"] .phase { display: flex; }
+[data-phase="transcribing"] .dots,
+[data-phase="polishing"] .dots,
+[data-phase="rewriting"] .dots,
+[data-phase="inserting"] .dots { display: flex; }
 /* message: the text alone, centred, the pill as wide as it needs and opened up to two lines */
 [data-phase="message"] { width: fit-content; min-width: 150px; max-width: 364px; height: 46px; border-radius: 23px; }
 [data-phase="message"][data-brief] { height: 36px; border-radius: 18px; }
@@ -167,5 +173,5 @@ body {
 [data-phase="message"] .again:not([hidden]) { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .pill, .pill:not([data-phase="idle"]), .phase span, .message, .quiet, .phase i { animation: none; transition: none; }
+  .pill, .pill:not([data-phase="idle"]), .phase span, .message, .quiet, .dots i { animation: none; transition: none; }
 }
