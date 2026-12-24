@@ -4,7 +4,7 @@ import type { AppInfo, HistoryItem, LlmService, LocalModel, Permissions, Setting
 
 const platform: AppInfo['platform'] = location.search.includes('linux') ? 'linux' : /Mac/.test(navigator.platform) ? 'macos' : /Win/.test(navigator.platform) ? 'windows' : 'linux';
 export const appInfo: AppInfo = {
-  version: '1.0.0-alpha',
+  version: '1.0.0-alpha.2',
   platform,
   appleSpeech: platform === 'macos',
   permissionCommand:
