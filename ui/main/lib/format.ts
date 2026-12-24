@@ -1,8 +1,8 @@
 // Numbers and times written for people, in the interface language.
 
-import type { UiLang } from '../../shared/lang';
+import { UI_LANGS, type UiLang } from '../../shared/lang';
 
-const locale = (lang: UiLang) => (lang === 'zh' ? 'zh-CN' : 'en');
+const locale = (lang: UiLang) => UI_LANGS[lang].locale;
 
 /** "3 minutes ago", "yesterday", "3 天前". */
 export function timeAgo(at: number, lang: UiLang, now = Date.now()) {

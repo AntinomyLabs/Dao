@@ -1,18 +1,16 @@
 import { Choice } from '../../components/Choice';
 import { Row } from '../../components/Row';
 import { Section } from '../../components/Section';
-import { Select } from '../../components/Select';
 import { SettingToggle } from '../../components/SettingToggle';
 import { setLang, useLang, useT } from '../../i18n';
-import { LANGUAGES } from '../../lib/options';
-import { setSetting, useSetting } from '../../state/settings';
+import { UI_LANG_OPTIONS } from '../../lib/options';
 import { DictationKeyRow, RewriteKeyRow } from './HotkeyRow';
 import { MicrophoneRow } from './MicrophoneRow';
+import { SpokenLanguageRow } from './SpokenLanguageRow';
 
 export function General() {
   const t = useT();
   const lang = useLang();
-  const language = useSetting('language');
 
   return (
     <>
@@ -22,16 +20,11 @@ export function General() {
             name="ui-lang"
             labelledBy="ui-lang"
             value={lang}
-            options={[
-              { value: 'en', label: 'English' },
-              { value: 'zh', label: '中文' },
-            ]}
+            options={UI_LANG_OPTIONS}
             onChange={setLang}
           />
         </Row>
-        <Row id="dictation-lang" title={t.general.dictationLanguage} note={t.general.dictationLanguageNote}>
-          <Select aria-labelledby="dictation-lang" value={language} options={LANGUAGES} onChange={(v) => setSetting('language', v)} />
-        </Row>
+        <SpokenLanguageRow />
       </Section>
 
       <Section title={t.general.input}>

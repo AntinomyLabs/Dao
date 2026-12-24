@@ -325,7 +325,7 @@ const commands: Record<string, (args: Args) => unknown> = {
     if (atHand) void recognize(atHand);
     atHand = null;
   },
-  set_interface_language: () => {},
+  set_tray_words: () => {},
 };
 
 // `?downloading`: begun before this window was opened

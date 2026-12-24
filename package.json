@@ -2,11 +2,13 @@
   "name": "dao",
   "version": "1.0.0-alpha",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "test": "node --test \"scripts/**/*.test.js\" \"ui/**/*.test.ts\"",
     "tauri": "tauri",
     "app": "tauri build --debug --bundles app --config app/tauri.local.json"
   },

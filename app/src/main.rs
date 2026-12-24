@@ -73,7 +73,7 @@ fn main() {
             commands::cancel_dictation,
             commands::take_back_dictation,
             commands::practise_rewrite,
-            commands::set_interface_language,
+            commands::set_tray_words,
         ])
         .setup(move |app| {
             let handle = app.handle();

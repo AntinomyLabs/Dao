@@ -358,10 +358,10 @@ pub fn practise_rewrite(state: State<'_, AppState>, sample: Option<String>) {
     state.set_practice(sample);
 }
 
-/// The main window tells its language, which the tray menu follows.
+/// The tray's menu follows the interface language.
 #[tauri::command]
-pub async fn set_interface_language(app: AppHandle, language: crate::tray::Language) {
-    crate::tray::set_language(&app, language);
+pub async fn set_tray_words(app: AppHandle, words: crate::tray::Words) {
+    crate::tray::set_words(&app, words);
 }
 
 async fn blocking<T: Send + 'static>(

@@ -3,7 +3,6 @@
 
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
-import type { UiLang } from './lang';
 
 // In a plain browser (`npx vite`) there is no Rust side: calls go to an in-memory mock so the UI
 // can be previewed. Only the dev server has it: a build leaves it out.
@@ -323,8 +322,16 @@ export const takeBackDictation = () => invoke<void>('take_back_dictation');
  * what becomes of it arrives as 'dictation-done' and is not kept in History. null when it is over.
  */
 export const practiseRewrite = (sample: string | null) => invoke<void>('practise_rewrite', { sample });
-/** The tray menu follows the interface language. */
-export const setInterfaceLanguage = (language: UiLang) => invoke<void>('set_interface_language', { language });
+/** The tray's menu, in the interface language. */
+export interface TrayWords {
+  open: string;
+  start: string;
+  finish: string;
+  quit: string;
+  /** When the pointer rests on the icon during a recording. */
+  listening: string;
+}
+export const setTrayWords = (words: TrayWords) => invoke<void>('set_tray_words', { words });
 
 // ---------- events from the Rust side ----------
 
@@ -384,7 +391,7 @@ export interface Why {
 
 /**
  * Which step of a dictation did not go as planned, and why. The capsule words it in the
- * interface language and says where to fix it (messages.ts).
+ * interface language and says where to fix it (messages/).
  * - 'recognition': nothing was typed. 'cleanup': typed as recognized. 'noSpeech': no words heard.
  * - 'copied': no field to type into, so the text is on the clipboard. 'maybeTyped': sent to
  *   something that does not look like a field, and copied as well. 'notTyped': neither.

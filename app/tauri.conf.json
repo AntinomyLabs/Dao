@@ -64,7 +64,11 @@
     "macOS": {
       "minimumSystemVersion": "13.0",
       "infoPlist": "Info.plist",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Resources/en.lproj": "macos/en.lproj",
+        "Resources/zh-Hans.lproj": "macos/zh-Hans.lproj"
+      }
     },
     "windows": {
       "wix": { "version": "1.0.0" }

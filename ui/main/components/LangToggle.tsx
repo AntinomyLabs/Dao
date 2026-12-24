@@ -1,3 +1,4 @@
+import { uiLangs } from '../../shared/lang';
 import { setLang, useLang, useT } from '../i18n';
 import { useThumb } from './useThumb';
 
@@ -9,12 +10,11 @@ export function LangToggle() {
   return (
     <div ref={group} className="seg tiny" role="group" aria-label={t.common.interfaceLanguage}>
       <span className="thumb" />
-      <button type="button" data-on={lang === 'en'} aria-pressed={lang === 'en'} onClick={() => setLang('en')} lang="en">
-        EN
-      </button>
-      <button type="button" data-on={lang === 'zh'} aria-pressed={lang === 'zh'} onClick={() => setLang('zh')} lang="zh-CN">
-        中文
-      </button>
+      {uiLangs.map(([id, { name, short, locale }]) => (
+        <button key={id} type="button" data-on={lang === id} aria-pressed={lang === id} onClick={() => setLang(id)} lang={locale} title={name}>
+          {short}
+        </button>
+      ))}
     </div>
   );
 }

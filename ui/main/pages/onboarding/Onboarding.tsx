@@ -5,16 +5,16 @@ import { useT } from '../../i18n';
 import { setSetting, useSetting } from '../../state/settings';
 import { practising } from '../../state/walkthrough';
 import type { Strings } from '../../strings';
-import { ProviderSetup } from '../settings/ProviderSetup';
 import { PermissionsStep } from './PermissionsStep';
+import { RecognitionStep } from './RecognitionStep';
 import { RewriteStep } from './RewriteStep';
 import { TryStep } from './TryStep';
 import './onboarding.css';
 
-/** The steps, in order. A new step is one entry here and its words in strings.ts. */
+/** The steps, in order. A new step is one entry here and its words in strings/. */
 const STEPS: { id: keyof Strings['onboarding']['steps']; Body: ComponentType<StepProps> }[] = [
   { id: 'permissions', Body: PermissionsStep },
-  { id: 'recognition', Body: ProviderSetup },
+  { id: 'recognition', Body: RecognitionStep },
   { id: 'try', Body: TryStep },
   { id: 'rewrite', Body: RewriteStep },
 ];

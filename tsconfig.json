@@ -11,6 +11,9 @@
     "noFallthroughCasesInSwitch": true,
     "isolatedModules": true,
     "skipLibCheck": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
     "types": ["vite/client", "node"]
   },
   "include": ["ui", "vite.config.ts"]

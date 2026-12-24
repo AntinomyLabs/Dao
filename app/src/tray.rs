@@ -13,35 +13,29 @@ use tauri::{AppHandle, Manager, Wry};
 use crate::state::AppState;
 use crate::windows;
 
-/// The interface language (`UiLang` in ui/shared/lang.ts). The capsule's page tells it, being the
-/// one that is always there.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Language {
-    #[default]
-    En,
-    Zh,
+/// The words of the menu, in the interface language (`tray` in ui/shared/messages). The capsule's
+/// page sends them, being the one that is always there, so the languages are kept in one place.
+#[derive(Clone, Deserialize)]
+pub struct Words {
+    open: String,
+    start: String,
+    finish: String,
+    quit: String,
+    listening: String,
 }
 
-struct Words {
-    open: &'static str,
-    start: &'static str,
-    finish: &'static str,
-    quit: &'static str,
-    listening: &'static str,
+/// Until the page has loaded, or if it never does.
+impl Default for Words {
+    fn default() -> Self {
+        Self {
+            open: "Open 道".into(),
+            start: "Start dictating".into(),
+            finish: "Stop and write it down".into(),
+            quit: "Quit 道".into(),
+            listening: "道 · Listening".into(),
+        }
+    }
 }
-
-const EN: Words = Words {
-    open: "Open 道",
-    start: "Start dictating",
-    finish: "Stop and write it down",
-    quit: "Quit 道",
-    listening: "道 · Listening",
-};
-const ZH: Words =
-    Words {
-        open: "打开道", start: "开始听写", finish: "结束并输入", quit: "退出道", listening: "道 · 正在听"
-    };
 
 struct Tray {
     icon: TrayIcon,
@@ -51,9 +45,9 @@ struct Tray {
     state: Mutex<State>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct State {
-    language: Language,
+    words: Words,
     recording: bool,
 }
 
@@ -77,8 +71,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-pub fn set_language(app: &AppHandle, language: Language) {
-    update(app, |state| state.language = language);
+pub fn set_words(app: &AppHandle, words: Words) {
+    update(app, |state| state.words = words);
 }
 
 pub fn show_recording(app: &AppHandle, recording: bool) {
@@ -90,25 +84,21 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut State)) {
     let state = {
         let mut state = tray.state.lock().unwrap_or_else(PoisonError::into_inner);
         change(&mut state);
-        *state
+        state.clone()
     };
-    if let Err(error) = tray.draw(state) {
+    if let Err(error) = tray.draw(&state) {
         log::warn!("the tray could not be updated: {error}");
     }
 }
 
 impl Tray {
-    fn draw(&self, State { language, recording }: State) -> tauri::Result<()> {
-        let words = match language {
-            Language::En => &EN,
-            Language::Zh => &ZH,
-        };
-        self.open.set_text(words.open)?;
-        self.dictate.set_text(if recording { words.finish } else { words.start })?;
-        self.quit.set_text(words.quit)?;
-        self.icon.set_tooltip(Some(if recording { words.listening } else { "道" }))?;
+    fn draw(&self, State { words, recording }: &State) -> tauri::Result<()> {
+        self.open.set_text(&words.open)?;
+        self.dictate.set_text(if *recording { &words.finish } else { &words.start })?;
+        self.quit.set_text(&words.quit)?;
+        self.icon.set_tooltip(Some(if *recording { &words.listening } else { "道" }))?;
         #[cfg(target_os = "macos")]
-        self.icon.set_icon_templated(Some(menu_bar_mark(recording)?))?;
+        self.icon.set_icon_templated(Some(menu_bar_mark(*recording)?))?;
         Ok(())
     }
 }

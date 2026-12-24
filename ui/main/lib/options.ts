@@ -2,6 +2,7 @@
 // and the walkthrough offer them the same way.
 
 import type { AfterRecognition, Language, RecognitionProvider } from '../../shared/api';
+import { uiLangs, type UiLang } from '../../shared/lang';
 import type { ChoiceOption } from '../components/Choice';
 import { appInfo } from '../state/app';
 import type { Strings } from '../strings';
@@ -19,7 +20,9 @@ export const recognitionOptions = (t: Strings): ChoiceOption<RecognitionProvider
   { value: 'openrouter', label: 'OpenRouter', note: t.recognition.openrouterNote },
 ];
 
-/** Written in their own language, so they read the same in either interface language. */
+export const UI_LANG_OPTIONS: ChoiceOption<UiLang>[] = uiLangs.map(([value, { name }]) => ({ value, label: name }));
+
+/** Written in their own language, so they read the same in every interface language. */
 export const LANGUAGES: { value: Language; label: string }[] = [
   { value: 'zh-CN', label: '简体中文' },
   { value: 'zh-TW', label: '繁體中文' },

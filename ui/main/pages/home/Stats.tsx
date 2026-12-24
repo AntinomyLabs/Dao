@@ -1,16 +1,15 @@
 import { Clock, MessageSquareText, Type, type LucideIcon } from 'lucide-react';
 import { useMemo, type ReactNode } from 'react';
-import { useLang, useT } from '../../i18n';
+import { useLocale, useT } from '../../i18n';
 import { useHistory } from '../history/useHistory';
 import { duration, totals } from './totals';
 
 /** Three small cards: how often, how much, and how long you have dictated. */
 export function Stats() {
   const t = useT();
-  const lang = useLang();
   const { items } = useHistory();
   const sum = useMemo(() => totals(items ?? []), [items]);
-  const number = new Intl.NumberFormat(lang === 'zh' ? 'zh-CN' : 'en');
+  const number = new Intl.NumberFormat(useLocale());
 
   return (
     <div className="stats flow">

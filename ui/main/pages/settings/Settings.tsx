@@ -9,7 +9,7 @@ import { Permissions } from './Permissions';
 import { Recognition } from './Recognition';
 import './settings.css';
 
-/** The tabs, in order. A new tab is one entry here and its label in strings.ts. */
+/** The tabs, in order. A new tab is one entry here and its label in strings/. */
 const PANELS = {
   general: General,
   recognition: Recognition,

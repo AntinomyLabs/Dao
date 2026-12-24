@@ -2,6 +2,7 @@ import { Check } from 'lucide-react';
 import { Section } from '../../components/Section';
 import { useT } from '../../i18n';
 import { appInfo } from '../../state/app';
+import { OpenSource } from './OpenSource';
 import './about.css';
 
 const PLATFORM_NAMES = { macos: 'macOS', windows: 'Windows', linux: 'Linux' };
@@ -45,6 +46,8 @@ export function About() {
           ))}
         </ul>
       </Section>
+
+      <OpenSource />
     </>
   );
 }

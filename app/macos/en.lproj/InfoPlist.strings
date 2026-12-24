@@ -1,0 +1,2 @@
+/* What macOS shows when it asks for the microphone. */
+"NSMicrophoneUsageDescription" = "道 records your voice while you dictate.";

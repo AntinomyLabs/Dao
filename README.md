@@ -59,8 +59,10 @@ delete it.
 **Live model lists.** The models each service offers are read from the service, so new ones
 show up without an update.
 
-**History** of what you dictated, which you can turn off. The interface is in English and
-Chinese.
+**History** of what you dictated, which you can turn off.
+
+**In English and Chinese.** The interface starts in your system's language, and the switch is at the
+foot of the sidebar. The language you speak is a setting of its own.
 
 ## What leaves your computer
 
@@ -112,8 +114,15 @@ the key); Settings › Permissions shows what is missing.
 ```sh
 cargo test --workspace     # the Rust side
 npm run typecheck          # the interface
+npm test                   # its logic, and the list of licenses
 npm run dev                # the interface alone in a browser, with made-up data
 ```
 
 [ARCHITECTURE.md](ARCHITECTURE.md) explains how a dictation runs and where the code for each part
 lives.
+
+## License
+
+道 is open source under the [Apache License 2.0](LICENSE). The on-device models are not part of it:
+they are downloaded separately, each under its own license. The projects 道 is built from are listed
+with their licenses in the app, under About; the build collects them (`scripts/licenses.js`).

@@ -1,11 +1,12 @@
 import { resolve } from 'node:path';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import licenses from './scripts/licenses.js';
 
 // Two pages: the main window (React) and the floating capsule, which is plain TypeScript so it
 // appears instantly and costs almost nothing while you dictate.
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), licenses()],
   root: 'ui',
   publicDir: false,
   clearScreen: false,

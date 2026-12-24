@@ -1,0 +1,2 @@
+/* What macOS shows when it asks for the microphone. */
+"NSMicrophoneUsageDescription" = "你听写时，道会用麦克风录下你说的话。";

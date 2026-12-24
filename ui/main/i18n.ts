@@ -1,22 +1,23 @@
-// The interface language: English or Chinese. useT() gives the strings of the current one;
-// switching re-renders the components that read them.
+// The interface language. useT() gives the strings of the current one; switching re-renders the
+// components that read them.
 
-import { savedLang, saveLang, type UiLang } from '../shared/lang';
+import { savedLang, saveLang, UI_LANGS, type UiLang } from '../shared/lang';
 import { createStore, useStore } from './state/store';
-import { en, zh, type Strings } from './strings';
+import { STRINGS, type Strings } from './strings';
 
 const lang = createStore<UiLang>(savedLang());
-const DICTIONARIES: Record<UiLang, Strings> = { en, zh };
 
 function apply(l: UiLang) {
-  document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+  document.documentElement.lang = UI_LANGS[l].locale;
 }
 apply(lang.get());
 
-export const useT = (): Strings => useStore(lang, (l) => DICTIONARIES[l]);
+export const useT = (): Strings => useStore(lang, (l) => STRINGS[l]);
 /** The strings outside a component, e.g. for a notice. */
-export const strings = (): Strings => DICTIONARIES[lang.get()];
+export const strings = (): Strings => STRINGS[lang.get()];
 export const useLang = (): UiLang => useStore(lang);
+/** For Intl: how numbers and lists are written. */
+export const useLocale = (): string => UI_LANGS[useLang()].locale;
 
 export function setLang(next: UiLang) {
   saveLang(next);

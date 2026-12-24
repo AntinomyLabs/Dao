@@ -7,3 +7,32 @@
 .facts > div { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 16px; padding: 13px 16px; }
 .facts dt { color: var(--text-2); }
 .facts dd { margin: 0; }
+
+/* the projects Dao is built from: a long list, so it scrolls in place */
+.licenses { max-height: 420px; padding: 6px; overflow-y: auto; }
+.licenses > li { content-visibility: auto; contain-intrinsic-size: auto 34px; }
+.license-head {
+  appearance: none;
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-3);
+  font: 12.5px/1.6 var(--sans);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--fast);
+}
+.license-head:hover { background: rgba(255, 255, 255, 0.05); }
+.license-head b { overflow: hidden; color: var(--text); font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.license-id { overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+.license-head .lucide { align-self: center; width: 13px; height: 13px; transition: transform 240ms var(--ease); }
+.license-head[aria-expanded="true"] .lucide { transform: rotate(180deg); }
+.license-text { padding: 4px 10px 14px; color: var(--text-2); font: 11.5px/1.6 var(--mono); overflow-wrap: anywhere; }
+.license-text pre { margin: 10px 0 0; font: inherit; white-space: pre-wrap; }
+.licenses-count { padding: 10px; color: var(--text-3); font-size: 12px; }

@@ -11,7 +11,7 @@ import {
   getDictationState,
   inBrowserPreview,
   on,
-  setInterfaceLanguage,
+  setTrayWords,
   takeBackDictation,
   toggleDictation,
   type DictationState,
@@ -89,11 +89,11 @@ cancel.addEventListener('click', () => void cancelDictation());
 finish.addEventListener('click', () => void finishDictation());
 again.addEventListener('click', () => void takeBackDictation());
 
-// this page is always there, the main window's is not, so the tray hears the language from here
-void setInterfaceLanguage(savedLang());
+// this page is always there, the main window's is not, so the tray gets its words from here
+void setTrayWords(strings.tray);
 onLangSaved((lang) => {
-  void setInterfaceLanguage(lang);
   strings = messageStrings(lang);
+  void setTrayWords(strings.tray);
   render();
 });
 render();

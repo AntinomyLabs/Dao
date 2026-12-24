@@ -79,7 +79,8 @@ While it is open, the sample counts as selected whenever 道 itself is in front
 | `app` | The Tauri app: settings and stores, the dictation session, windows, tray, commands for the UI. | all of the above |
 | `ui/main` | The main window (React): Home, History, Dictionary, Settings, About, first-run walkthrough. | `ui/shared` |
 | `ui/capsule` | The floating capsule (plain TypeScript, no framework, so it shows instantly). | `ui/shared` |
-| `ui/shared` | `api.ts` (every command and event, typed), `messages.ts` (what the capsule and History say went wrong), the design tokens and fonts. | — |
+| `ui/shared` | `api.ts` (every command and event, typed), `messages/` (what the capsule and History say went wrong, and the tray's menu), the design tokens and fonts. | — |
+| `scripts` | What the build and the repository need: `licenses.js` lists the projects 道 is built from with their licenses, for the About page, anew in every build. A project without a license text stops the build. | — |
 
 ## Adding things
 
@@ -93,6 +94,10 @@ While it is open, the sample counts as selected whenever 道 itself is in front
   of each family, so new versions need no update of Dao.
 - **An operating system**: one module under each of `platform::{hotkey, focus, insert, instance, permissions, login}`.
   The rest of the app calls the same functions on every system.
+- **An interface language**: an entry in `ui/shared/lang.ts` and its words in `ui/main/strings/` and
+  `ui/shared/messages/`, one file per language; the type checker names whatever is missing. On
+  macOS also `app/macos/<language>.lproj` for the system's own questions, listed in
+  `app/tauri.conf.json`.
 - **A setting**: a field in `app/src/settings.rs` and the same field in `ui/shared/api.ts`.
 
 Interfaces exist only where there are several implementations today. Everything else is a plain
